@@ -1,5 +1,5 @@
 import ExcelJS from 'exceljs';
-import { adverseEventReportDraftSchema, type ReportImportRow } from '@canmedseg/shared';
+import { adverseEventReportDraftSchema, formatDecimalText, parseDecimalText, MAX_AMOUNT_PER_DOSE, MAX_COMPOSITION_ML, MAX_DOSES_PER_DAY, MIN_AMOUNT_PER_DOSE, UY_DEPARTMENT_LABELS, VIGIFLOW_OPTIONAL_COLUMNS, type ReportImportRow } from '@canmedseg/shared';
 
 type SourceRow = Record<string, string>;
 export type ParsedImportRow = ReportImportRow & { sourceData: { report: SourceRow; medicines: SourceRow[]; reactions: SourceRow[] } };
@@ -7,7 +7,16 @@ export class ImportFileError extends Error {}
 const normalize = (value: string) => value.normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase().trim().replace(/\s+/g, ' ');
 const ID = 'Número de identificación único mundial';
 const LOCAL_ID = 'Id del reporte de seguridad';
-const get = (row: SourceRow, key: string) => row[normalize(key)]?.trim() ?? '';
+/**
+ * Valores normalizados para interpretar las celdas numéricas (coma decimal y
+ * porcentajes de Excel ×100). Van aparte para que la fila, que se guarda como
+ * `sourceData`, conserve el valor tal como está en el archivo.
+ */
+const normalizedCells = new WeakMap<SourceRow, SourceRow>();
+const get = (row: SourceRow, key: string) => {
+  const column = normalize(key);
+  return (normalizedCells.get(row)?.[column] ?? row[column])?.trim() ?? '';
+};
 const idOf = (row: SourceRow) => get(row, ID) || get(row, LOCAL_ID);
 
 function text(value: ExcelJS.CellValue): string {
@@ -20,6 +29,15 @@ function text(value: ExcelJS.CellValue): string {
     throw new ImportFileError('El archivo contiene celdas con errores o valores no compatibles.');
   }
   return String(value).trim();
+}
+
+/**
+ * Si el formato numérico de Excel escala el valor como porcentaje. Un «%» entre
+ * comillas, escapado con «\» o dentro de corchetes es solo texto y no escala.
+ */
+export function isPercentFormat(format: string | undefined): boolean {
+  if (!format) return false;
+  return format.replace(/"[^"]*"/g, '').replace(/\\./g, '').replace(/\[[^\]]*\]/g, '').includes('%');
 }
 
 function readRows(book: ExcelJS.Workbook, name: string, required: string[]): SourceRow[] {
@@ -36,10 +54,32 @@ function readRows(book: ExcelJS.Workbook, name: string, required: string[]): Sou
   sheet.eachRow((row, number) => {
     if (number === 1) return;
     const entry: SourceRow = { __row: String(number) };
-    row.eachCell((cell, col) => { if (headers[col]) entry[headers[col]!] = text(cell.value); });
-    if (Object.entries(entry).some(([key, value]) => key !== '__row' && value.trim())) rows.push(entry);
+    const normalized: SourceRow = {};
+    row.eachCell((cell, col) => {
+      if (!headers[col]) return;
+      const value = cell.value;
+      entry[headers[col]!] = text(value);
+      // Para interpretar, los números pasan a texto con coma decimal («0,125»),
+      // que no se confunde con un punto de miles. Excel guarda «7 %» como 0,07
+      // cuando la celda tiene formato de porcentaje.
+      if (typeof value === 'number') {
+        normalized[headers[col]!] = formatDecimalText(isPercentFormat(cell.numFmt) ? Number((value * 100).toFixed(10)) : value);
+      }
+    });
+    if (Object.entries(entry).some(([key, value]) => key !== '__row' && value.trim())) {
+      normalizedCells.set(entry, normalized);
+      rows.push(entry);
+    }
   });
   return rows;
+}
+
+/** Unidad escrita al final de un valor de composición («7 %», «5 ml»). */
+function unitSuffix(raw: string): 'percent' | 'ml' | undefined {
+  // Solo cuenta si hay un valor antes de la unidad: «%» solo no define nada.
+  const match = /\S\s*(%|ml)$/i.exec(raw.trim());
+  if (!match) return undefined;
+  return match[1] === '%' ? 'percent' : 'ml';
 }
 
 export function parseVigiDate(value: string): string {
@@ -86,6 +126,21 @@ export function yearsBetween(birthDate: string, reference: string): number | nul
   const years = ry - by - (rm < bm || (rm === bm && rd < bd) ? 1 : 0);
   return years >= 0 ? years : null;
 }
+
+/** Encabezados de las columnas opcionales (ver `VIGIFLOW_OPTIONAL_COLUMNS`). */
+export const OPTIONAL_COLUMNS = Object.fromEntries(
+  Object.entries(VIGIFLOW_OPTIONAL_COLUMNS).map(([key, column]) => [key, column.header]),
+) as { [K in keyof typeof VIGIFLOW_OPTIONAL_COLUMNS]: (typeof VIGIFLOW_OPTIONAL_COLUMNS)[K]['header'] };
+
+const DEPARTMENTS: Record<string, string> = Object.fromEntries(
+  Object.entries(UY_DEPARTMENT_LABELS).map(([value, label]) => [normalize(label), value]),
+);
+const ACCESS_FORMS: Record<string, string> = {
+  'farmacia comunitaria': 'farmacia_comunitaria', 'farmacia institucional': 'farmacia_institucional',
+  'uso compasivo': 'uso_compasivo', 'acceso por uso compasivo': 'uso_compasivo',
+  otra: 'otra', 'otra forma de acceso': 'otra',
+};
+const COMPOSITION_UNITS: Record<string, string> = { '%': 'percent', porcentaje: 'percent', ml: 'ml' };
 
 const isoDate = (value: string) => value ? `${value.slice(6)}-${value.slice(3, 5)}-${value.slice(0, 2)}T12:00:00.000Z` : null;
 
@@ -149,10 +204,32 @@ export async function parseVigiFlow(buffer: Buffer): Promise<ParsedImportRow[]> 
       if (raw && !parsed) warnings.push(`${key}: fecha incompleta o inválida «${raw}»; se conserva solo en el original.`);
       return parsed;
     };
+    const amount = (row: SourceRow, key: string, { min, max, integer: whole, unit }: { min: number; max: number; integer?: boolean; unit?: 'percent' | 'ml' }) => {
+      const raw = get(row, key);
+      if (!raw) return undefined;
+      // En la composición, «%» o «ml» tiene que coincidir con la unidad del medicamento.
+      const suffix = unitSuffix(raw);
+      if (unit && suffix && suffix !== unit) {
+        warnings.push(`${key}: «${raw}» no coincide con la unidad del medicamento (${unit === 'ml' ? 'ml' : '%'}); queda sin dato.`);
+        return undefined;
+      }
+      const parsed = parseDecimalText(raw.replace(/\s*(%|ml)$/i, ''));
+      if ('error' in parsed && parsed.error === 'ambiguous') {
+        warnings.push(`${key}: valor ambiguo «${raw}»: use coma para los decimales y no use punto de miles; queda sin dato.`);
+        return undefined;
+      }
+      const value = 'value' in parsed ? parsed.value : Number.NaN;
+      if (!Number.isFinite(value) || value < min || value > max || (whole && !Number.isInteger(value))) {
+        warnings.push(`${key}: valor no reconocido «${raw}»; queda sin dato.`);
+        return undefined;
+      }
+      return value;
+    };
     const number = (row: SourceRow, key: string) => {
       const raw = get(row, key);
       if (!raw) return undefined;
-      const value = Number(raw.replace(',', '.'));
+      const parsed = parseDecimalText(raw);
+      const value = 'value' in parsed ? parsed.value : Number.NaN;
       if (!Number.isFinite(value) || value <= 0) { warnings.push(`${key}: valor no reconocido «${raw}».`); return undefined; }
       return value;
     };
@@ -211,7 +288,17 @@ export async function parseVigiFlow(buffer: Buffer): Promise<ParsedImportRow[]> 
     }
     const medName = (row: SourceRow) => get(row, 'Nombre del medicamento (patente-WHODrug)') || get(row, 'Nombre del medicamento tal como fue reportado por el notificador inicial / original');
     const mappedMeds = implicated.map(row => {
-      if (get(row, 'Concentración')) warnings.push(`${medName(row)}: concentración conservada en el original; no se infiere composición THC/CBD.`);
+      // Sin columna de unidad, la unidad sale de los valores («5 ml») si todos coinciden.
+      const suffixes = new Set([OPTIONAL_COLUMNS.thc, OPTIONAL_COLUMNS.cbd, OPTIONAL_COLUMNS.other]
+        .map(key => unitSuffix(get(row, key))).filter(Boolean));
+      const inferred = suffixes.size === 1 ? [...suffixes][0] : undefined;
+      const unit = (mapped(row, OPTIONAL_COLUMNS.compositionUnit, COMPOSITION_UNITS) ?? inferred ?? 'percent') as 'percent' | 'ml';
+      const maxComposition = unit === 'ml' ? MAX_COMPOSITION_ML : 100;
+      const thcPercent = amount(row, OPTIONAL_COLUMNS.thc, { min: 0, max: maxComposition, unit });
+      const cbdPercent = amount(row, OPTIONAL_COLUMNS.cbd, { min: 0, max: maxComposition, unit });
+      const otherPercent = amount(row, OPTIONAL_COLUMNS.other, { min: 0, max: maxComposition, unit });
+      const declared = [thcPercent, cbdPercent, otherPercent].some(value => value !== undefined);
+      if (get(row, 'Concentración') && !declared) warnings.push(`${medName(row)}: concentración conservada en el original; no se infiere composición THC/CBD.`);
       if (get(row, 'Intervalo de dosificación')) warnings.push(`${medName(row)}: intervalo conservado en el original; no se infieren tomas diarias.`);
       return {
         name: medName(row), company: get(row, 'Laboratorio titular del registro') || get(row, 'Laboratorio titular del registro (WHODrug)'),
@@ -227,6 +314,10 @@ export async function parseVigiFlow(buffer: Buffer): Promise<ParsedImportRow[]> 
         }),
         administrationStartDate: date(row, 'Comienzo de la administración'), administrationEndDate: date(row, 'Fin de la administración'),
         administrationDurationDays: duration(row),
+        accessForm: mapped(row, OPTIONAL_COLUMNS.accessForm, ACCESS_FORMS),
+        compositionUnit: unit, thcPercent, cbdPercent, otherPercent,
+        dosesPerDay: amount(row, OPTIONAL_COLUMNS.dosesPerDay, { min: 1, max: MAX_DOSES_PER_DAY, integer: true }),
+        amountPerDose: amount(row, OPTIONAL_COLUMNS.amountPerDose, { min: MIN_AMOUNT_PER_DOSE, max: MAX_AMOUNT_PER_DOSE }),
         indicationText: get(row, 'Indicación (MedDRA)') || get(row, 'Indicación tal como fue reportado por el notificador primario / original'),
         actionTaken: mapped(row, 'Acción tomada', {
           'medicamento retirado': 'retirado', 'dosis reducida': 'dosis_reducida', 'dosis aumentada': 'dosis_aumentada',
@@ -250,13 +341,16 @@ export async function parseVigiFlow(buffer: Buffer): Promise<ParsedImportRow[]> 
       else if (reference) warnings.push(`La fecha de nacimiento (${birthDate}) es posterior al ${reference}; no se calcula la edad.`);
     }
     const height = number(source, 'Altura (cm)');
-    warnings.push('País del evento y departamento del paciente no informados: no se deducen de la ubicación del notificador.');
+    const department = mapped(source, OPTIONAL_COLUMNS.department, DEPARTMENTS);
+    warnings.push(department
+      ? 'País del evento no informado: no se deduce de la ubicación del notificador.'
+      : 'País del evento y departamento del paciente no informados: no se deducen de la ubicación del notificador.');
     warnings.push('La exportación no incluye email ni teléfono del notificador; quedan vacíos.');
     if (get(source, 'Número de identificación ')) warnings.push('El identificador del paciente se conserva en el original; no se asume que sea una cédula uruguaya.');
     const report = adverseEventReportDraftSchema.parse({
       status: 'aprobado_local', currentStep: 5,
       patient: {
-        initials: get(source, 'Iniciales'), countryOfEventStart: '', birthDate,
+        initials: get(source, 'Iniciales'), countryOfEventStart: '', birthDate, department,
         sex: mapped(source, 'Sexo', { femenino: 'femenino', masculino: 'masculino', otro: 'otro' }),
         weightKg: number(source, 'Peso (kg)'), heightM: height === undefined ? undefined : height / 100,
         ageAtEventStart: ageYears === null ? undefined : integer(String(ageYears), 'Edad'),

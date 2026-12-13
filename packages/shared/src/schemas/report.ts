@@ -65,6 +65,18 @@ export type Patient = z.infer<typeof patientSchema>;
  */
 export const MAX_COMPOSITION_ML = 100000;
 
+/**
+ * Topes de la posología: valores realistas (una toma por hora como máximo y
+ * hasta 1000 gotas o ml por toma). El mínimo es lo menor que guarda la base,
+ * que usa dos decimales.
+ */
+export const MAX_DOSES_PER_DAY = 24;
+export const MIN_AMOUNT_PER_DOSE = 0.01;
+export const MAX_AMOUNT_PER_DOSE = 1000;
+
+/** Tope de las columnas `integer` de PostgreSQL. */
+export const MAX_DB_INTEGER = 2147483647;
+
 /** 17.0 Indicador de gravedad (criterio único). */
 export const seriousnessCriterionSchema = z.enum([
   "muerte",
@@ -266,7 +278,7 @@ export const contactSchema = z.object({
   /** 5.0 Establecimiento de Salud — máx. 100. */
   healthFacility: z.string().optional().default(""),
   /** 6.0 Correo electrónico(*). */
-  email: z.string().email().or(z.literal("")).default(""),
+  email: z.string().email("Ingrese un correo electrónico válido").or(z.literal("")).default(""),
   /** 7.0 Teléfono(*). */
   phone: z.string().default(""),
   /** Preferencia UI de envío de acuse (no es variable del diccionario). */
@@ -367,6 +379,118 @@ export const createdReportSchema = z.object({
 
 export type CreatedReport = z.infer<typeof createdReportSchema>;
 
+/** Fecha del formulario: vacía o dd/mm/aaaa. */
+const FORM_DATE = /^(\d{2})\/(\d{2})\/(\d{4})$/;
+
+function isFormDate(value: string): boolean {
+  const match = FORM_DATE.exec(value);
+  if (!match) return false;
+  const [day, month, year] = [Number(match[1]), Number(match[2]), Number(match[3])];
+  const date = new Date(Date.UTC(year, month - 1, day));
+  return date.getUTCFullYear() === year && date.getUTCMonth() === month - 1 && date.getUTCDate() === day;
+}
+
+/**
+ * Edición de la copia de trabajo de un reporte importado de VigiFlow. El
+ * original del archivo queda aparte y no se toca. Se editan los valores, no la
+ * cantidad de reacciones, medicamentos o concomitantes. Los topes son los de
+ * las columnas de la base.
+ */
+export const editImportedReportInputSchema = z.object({
+  /**
+   * Versión de la copia que se editó: la cantidad de cambios registrados al
+   * abrirla. Si alguien guardó después, el servidor rechaza el guardado (409)
+   * para no pisar ese cambio con datos viejos.
+   */
+  version: z.number().int().nonnegative(),
+  report: adverseEventReportDraftSchema.superRefine((report, context) => {
+    const issue = (path: (string | number)[], message: string) =>
+      context.addIssue({ code: z.ZodIssueCode.custom, path, message });
+    const maxLength = (path: (string | number)[], value: string | undefined, max: number) => {
+      if ((value ?? "").length > max) issue(path, `Máximo ${max} caracteres`);
+    };
+    const formDate = (path: (string | number)[], value: string | undefined) => {
+      if (value && !isFormDate(value)) issue(path, "Fecha inválida (dd/mm/aaaa)");
+    };
+    // Las columnas decimales guardan dos decimales: se compara el valor redondeado.
+    const below = (path: (string | number)[], value: number | undefined, limit: number) => {
+      if (value !== undefined && Math.round(value * 100) / 100 >= limit) issue(path, "Valor fuera del rango admitido");
+    };
+    const atMost = (path: (string | number)[], value: number | undefined, max: number) => {
+      if (value !== undefined && value > max) issue(path, `El valor no puede superar ${max}`);
+    };
+
+    maxLength(["patient", "initials"], report.patient.initials, 4);
+    formDate(["patient", "birthDate"], report.patient.birthDate);
+    below(["patient", "weightKg"], report.patient.weightKg, 10000);
+    below(["patient", "heightM"], report.patient.heightM, 100);
+    atMost(["patient", "ageAtEventStart"], report.patient.ageAtEventStart, MAX_DB_INTEGER);
+    maxLength(["previousDiseases"], report.previousDiseases, 500);
+    report.events.forEach((event, index) => {
+      if (!event.meddraTerm.trim()) issue(["events", index, "meddraTerm"], "Campo obligatorio");
+      formDate(["events", index, "startDate"], event.startDate);
+      formDate(["events", index, "endDate"], event.endDate);
+      atMost(["events", index, "durationDays"], event.durationDays, MAX_DB_INTEGER);
+    });
+    report.medicines.forEach((medicine, index) => {
+      const path = (field: string) => ["medicines", index, field];
+      if (!medicine.name.trim()) issue(path("name"), "Campo obligatorio");
+      formDate(path("administrationStartDate"), medicine.administrationStartDate);
+      formDate(path("administrationEndDate"), medicine.administrationEndDate);
+      maxLength(path("recentProductChangeDetail"), medicine.recentProductChangeDetail, 100);
+      atMost(path("dosesPerDay"), medicine.dosesPerDay, MAX_DOSES_PER_DAY);
+      atMost(path("amountPerDose"), medicine.amountPerDose, MAX_AMOUNT_PER_DOSE);
+      if (medicine.amountPerDose !== undefined && medicine.amountPerDose < MIN_AMOUNT_PER_DOSE) {
+        issue(path("amountPerDose"), `El valor no puede ser menor que ${MIN_AMOUNT_PER_DOSE}`);
+      }
+      atMost(path("administrationDurationDays"), medicine.administrationDurationDays, MAX_DB_INTEGER);
+      const max = medicine.compositionUnit === "percent" ? 100 : MAX_COMPOSITION_ML;
+      for (const field of ["thcPercent", "cbdPercent", "otherPercent"] as const) {
+        const value = medicine[field];
+        if (value !== undefined && value > max) {
+          issue(path(field), medicine.compositionUnit === "percent"
+            ? "Porcentaje inválido"
+            : `El volumen no puede superar ${MAX_COMPOSITION_ML} ml`);
+        }
+      }
+    });
+    report.concomitantTreatments.forEach((treatment, index) => {
+      if (!treatment.name.trim()) issue(["concomitantTreatments", index, "name"], "Campo obligatorio");
+      formDate(["concomitantTreatments", index, "startDate"], treatment.startDate);
+      formDate(["concomitantTreatments", index, "endDate"], treatment.endDate);
+      below(["concomitantTreatments", index, "mgPerDose"], treatment.mgPerDose, 1e8);
+      atMost(["concomitantTreatments", index, "dosesPerDay"], treatment.dosesPerDay, MAX_DOSES_PER_DAY);
+      atMost(["concomitantTreatments", index, "durationDays"], treatment.durationDays, MAX_DB_INTEGER);
+    });
+    const contact = report.contact;
+    maxLength(["contact", "reportingArea"], contact.reportingArea, 500);
+    maxLength(["contact", "reportingAreaOther"], contact.reportingAreaOther, 100);
+    maxLength(["contact", "firstName"], contact.firstName, 50);
+    maxLength(["contact", "lastName"], contact.lastName, 50);
+    maxLength(["contact", "healthFacility"], contact.healthFacility, 100);
+  }),
+});
+
+export type EditImportedReportInput = z.infer<typeof editImportedReportInputSchema>;
+
+const changeValueSchema = z.union([z.string(), z.number(), z.boolean(), z.null()]);
+
+/** Un cambio registrado sobre un reporte importado: quién, cuándo y qué campos. */
+export const reportChangeSchema = z.object({
+  changedAt: z.string().datetime(),
+  changedBy: z.string().nullable(),
+  fields: z.array(
+    z.object({
+      /** Ruta del campo en el reporte, p. ej. `patient.sex` o `medicines.0.thcPercent`. */
+      field: z.string(),
+      before: changeValueSchema,
+      after: changeValueSchema,
+    }),
+  ),
+});
+
+export type ReportChange = z.infer<typeof reportChangeSchema>;
+
 export const reportDetailSchema = z.object({
   importDetails: z.object({
     externalId: z.string(),
@@ -379,6 +503,15 @@ export const reportDetailSchema = z.object({
   createdAt: z.string().datetime(),
   submittedAt: z.string().datetime(),
   report: adverseEventReportDraftSchema,
+  /** Quien consulta puede completar los datos de cannabis (reporte importado propio). */
+  editable: z.boolean().optional(),
+  /** Cambios registrados sobre los datos completados, del más reciente al más antiguo. */
+  changes: z.array(reportChangeSchema).optional(),
+  /**
+   * Versión de `report`: cantidad de cambios registrados, leída junto con el
+   * reporte. Se devuelve al editar para detectar guardados concurrentes.
+   */
+  version: z.number().int().nonnegative().optional(),
 });
 
 export type ReportDetail = z.infer<typeof reportDetailSchema>;
@@ -442,6 +575,8 @@ export const reportHistoryItemSchema = z.object({
   patientInitials: z.string(),
   patientNationalId: z.string(),
   adverseEventDescription: z.string(),
+  /** Reporte importado de VigiFlow: se pueden completar sus datos de cannabis. */
+  editable: z.boolean(),
 });
 
 export type ReportHistoryItem = z.infer<typeof reportHistoryItemSchema>;

@@ -38,6 +38,7 @@ type HistoryRow = {
   patient_initials: string | null;
   patient_national_id: string | null;
   adverse_event_description: string | null;
+  import_source: string | null;
 };
 
 /** Vista de quien consulta un reporte: dueño o revisor (investigador / MSP). */
@@ -292,8 +293,11 @@ export async function getReport(
   id: string,
   viewer: ReportViewer,
 ): Promise<ReportDetail | null> {
-  const result = await pool.query<ReportRow>(
-    `SELECT id, status, form_data, created_at, submitted_at
+  // La versión (cambios registrados) se lee en la misma consulta que
+  // `form_data`, para que siempre correspondan a la misma copia.
+  const result = await pool.query<ReportRow & { version: number }>(
+    `SELECT id, status, form_data, created_at, submitted_at,
+            (SELECT count(*)::int FROM report_field_changes c WHERE c.report_id = reports.id) AS version
        FROM reports
       WHERE id = $1
         AND status <> 'en_progreso'
@@ -315,6 +319,7 @@ export async function getReport(
     createdAt: row.created_at.toISOString(),
     submittedAt: row.submitted_at.toISOString(),
     report: row.form_data,
+    version: row.version,
   };
 }
 
@@ -466,7 +471,7 @@ export async function deleteOwnReport(pool: Pool, id: string, userId: string): P
 export async function listOwnReports(pool: Pool, userId: string): Promise<ReportHistoryItem[]> {
   const result = await pool.query<HistoryRow>(
     `SELECT id, status, submitted_at, patient_initials, patient_national_id,
-            adverse_event_description
+            adverse_event_description, import_source
        FROM reports
       WHERE notifier_user_id = $1 AND status NOT IN ('en_progreso', 'rechazado')
       ORDER BY submitted_at DESC`,
@@ -479,6 +484,7 @@ export async function listOwnReports(pool: Pool, userId: string): Promise<Report
     patientInitials: row.patient_initials ?? "",
     patientNationalId: row.patient_national_id ?? "",
     adverseEventDescription: row.adverse_event_description ?? "",
+    editable: row.import_source === "vigiflow",
   }));
 }
 

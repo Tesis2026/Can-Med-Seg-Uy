@@ -5,7 +5,7 @@ import { Link, useNavigate, useSearchParams } from "react-router-dom";
 // Registro con GUB UY: deprecado momentáneamente.
 // import { loginUrl } from "../features/auth/authApi";
 import { useSession } from "../features/auth/SessionContext";
-import { Field, TextInput } from "../features/reporte/FormFields";
+import { Field, PasswordInput, TextInput } from "../features/reporte/FormFields";
 
 import styles from "./LoginPage.module.css";
 
@@ -113,9 +113,8 @@ export function LoginPage() {
             />
           </Field>
           <Field label="Contraseña" htmlFor="login-password" error={fieldErrors.password}>
-            <TextInput
+            <PasswordInput
               id="login-password"
-              type="password"
               autoComplete="current-password"
               value={password}
               hasError={Boolean(fieldErrors.password)}

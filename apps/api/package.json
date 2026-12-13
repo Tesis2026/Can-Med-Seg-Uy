@@ -9,7 +9,7 @@
     "start": "tsx src/server.ts",
     "db:migrate": "tsx src/database/migrate.ts",
     "admin:create": "tsx src/scripts/createAdmin.ts",
-    "test": "vitest run",
+    "test": "vitest run && npm run test:imports",
     "test:watch": "vitest",
     "typecheck": "tsc --noEmit --pretty false"
   },

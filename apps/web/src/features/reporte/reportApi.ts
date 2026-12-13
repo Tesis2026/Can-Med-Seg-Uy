@@ -59,6 +59,22 @@ export async function fetchReport(id: string): Promise<ReportDetail> {
   );
 }
 
+/** Guarda la copia de trabajo editada de un reporte importado de VigiFlow. */
+export async function updateImportedReport(
+  id: string,
+  report: AdverseEventReportDraft,
+  /** Cantidad de cambios registrados cuando se abrió la copia. */
+  version: number,
+): Promise<ReportDetail> {
+  return reportDetailSchema.parse(
+    await apiFetch(`/api/reports/${id}/imported-copy`, {
+      method: "PUT",
+      body: { report, version },
+      fallbackMessage: "No se pudieron guardar los cambios.",
+    }),
+  );
+}
+
 /* ------------------------------------------------------------------ *
  * Borradores (RF-4) y historial (RF-6) — solo con sesión iniciada.
  * ------------------------------------------------------------------ */

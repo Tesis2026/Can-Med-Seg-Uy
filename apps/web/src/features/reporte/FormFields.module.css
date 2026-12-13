@@ -249,3 +249,37 @@
     width: 100%;
   }
 }
+
+.passwordRow {
+  position: relative;
+  width: 100%;
+}
+
+.passwordInput {
+  padding-right: 44px;
+}
+
+.passwordToggle {
+  position: absolute;
+  top: 0;
+  right: 0;
+  height: 100%;
+  width: 44px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  background: none;
+  border: 0;
+  color: var(--color-text-secondary);
+  cursor: pointer;
+}
+
+.passwordToggle:hover,
+.passwordToggle[aria-pressed="true"] {
+  color: var(--color-primary);
+}
+
+.passwordToggle:focus-visible {
+  outline: 2px solid var(--color-primary);
+  outline-offset: -2px;
+}

@@ -22,9 +22,10 @@ describe("roles activos", () => {
     expect(permissionsForRoles([Role.Anonimo])).toEqual([]);
   });
 
-  it("investigador puede revisar y ver dashboard; admin gestiona usuarios", () => {
+  it("investigador importa y ve dashboard (la revisión está desactivada); admin gestiona usuarios", () => {
     const investigador = permissionsForRoles([Role.Investigador]);
-    expect(investigador).toContain(Permission.ReportReview);
+    expect(investigador).not.toContain(Permission.ReportReview);
+    expect(investigador).toContain(Permission.ReportImport);
     expect(investigador).toContain(Permission.DashboardRead);
     expect(investigador).toContain(Permission.ExportRead);
 

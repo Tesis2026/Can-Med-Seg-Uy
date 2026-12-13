@@ -87,8 +87,14 @@ export {
   submittedReportStatusSchema,
   createdReportSchema,
   reportDetailSchema,
+  reportChangeSchema,
+  editImportedReportInputSchema,
   seriousnessCriterionSchema,
   MAX_COMPOSITION_ML,
+  MAX_DOSES_PER_DAY,
+  MIN_AMOUNT_PER_DOSE,
+  MAX_AMOUNT_PER_DOSE,
+  MAX_DB_INTEGER,
   severityGradeSchema,
   causalitySchema,
   createEmptyReportDraft,
@@ -118,6 +124,8 @@ export {
   type ClassifiedReport,
   type CreatedReport,
   type ReportDetail,
+  type ReportChange,
+  type EditImportedReportInput,
   type SeriousnessCriterion,
   type SeverityGrade,
   type Causality,
@@ -249,3 +257,6 @@ export {
   type ResetPasswordInput,
 } from "./schemas/adminUsers";
 export type { ReportImportRow, ReportImportPreview, ReportImportResult } from './schemas/reportImport';
+export { VIGIFLOW_OPTIONAL_COLUMNS } from './schemas/reportImport';
+
+export { formatDecimalText, parseDecimalText, type ParsedDecimal } from "./numbers";

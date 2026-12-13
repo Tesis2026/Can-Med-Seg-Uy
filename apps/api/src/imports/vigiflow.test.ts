@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import ExcelJS from 'exceljs';
-import { parseVigiAge, parseVigiDate, parseVigiFlow, yearsBetween } from './vigiflow';
+import { isPercentFormat, parseVigiAge, parseVigiDate, parseVigiFlow, yearsBetween } from './vigiflow';
 
 export function fixture(id = 'TEST-001') {
   const book = new ExcelJS.Workbook();
@@ -258,4 +258,230 @@ test('rechaza un ZIP truncado y un tamaño descomprimido excesivo', async () => 
   const central = modified.readUInt32LE(end + 16);
   modified.writeUInt32LE(51 * 1024 * 1024, central + 24);
   await assert.rejects(parseVigiFlow(modified), /50 MB/);
+});
+
+/** Agrega columnas opcionales (encabezado y valor de la fila 2) al final de una hoja. */
+function addColumns(book: ExcelJS.Workbook, sheet: string, values: Record<string, ExcelJS.CellValue>) {
+  const worksheet = book.getWorksheet(sheet)!;
+  let column = worksheet.getRow(1).cellCount + 1;
+  for (const [header, value] of Object.entries(values)) {
+    worksheet.getRow(1).getCell(column).value = header;
+    worksheet.getRow(2).getCell(column).value = value;
+    column++;
+  }
+}
+
+test('columnas opcionales completan los datos de cannabis y el departamento', async () => {
+  const book = fixture();
+  addColumns(book, 'Medicamentos', {
+    'Forma de acceso': 'Farmacia comunitaria',
+    'Unidad de dosis/presentación': '%',
+    'Dosis/presentación (THC)': 0,
+    'Dosis/presentación (CBD)': '7,5 %',
+    'Dosis/presentación (Otro)': 1,
+    'Posología (veces al día)': 2,
+    'Posología (cantidad por cada vez)': 5,
+  });
+  addColumns(book, 'Reportes', { 'Departamento del paciente': 'Paysandú' });
+  const [row] = await parse(book);
+  const medicine = row!.report.medicines[0]!;
+  assert.deepEqual(row!.errors, []);
+  assert.equal(medicine.accessForm, 'farmacia_comunitaria');
+  assert.equal(medicine.compositionUnit, 'percent');
+  assert.equal(medicine.thcPercent, 0);
+  assert.equal(medicine.cbdPercent, 7.5);
+  assert.equal(medicine.otherPercent, 1);
+  assert.equal(medicine.dosesPerDay, 2);
+  assert.equal(medicine.amountPerDose, 5);
+  assert.equal(row!.report.patient.department, 'paysandu');
+  assert.ok(!row!.warnings.some(warning => warning.includes('no se infiere composición')));
+  assert.ok(!row!.warnings.some(warning => warning.includes('departamento del paciente')));
+  // El valor original del archivo se conserva igual.
+  assert.equal(row!.sourceData.medicines[0]!['dosis/presentacion (cbd)'], '7,5 %');
+});
+
+test('sin columnas opcionales los datos de cannabis quedan sin dato', async () => {
+  const [row] = await parse(fixture());
+  const medicine = row!.report.medicines[0]!;
+  assert.equal(medicine.accessForm, undefined);
+  assert.equal(medicine.thcPercent, undefined);
+  assert.equal(medicine.dosesPerDay, undefined);
+  assert.equal(medicine.compositionUnit, 'percent');
+  assert.ok(row!.warnings.some(warning => warning.includes('no se infiere composición')));
+});
+
+test('columnas opcionales vacías no generan observaciones', async () => {
+  const book = fixture();
+  addColumns(book, 'Medicamentos', { 'Forma de acceso': '', 'Dosis/presentación (CBD)': '', 'Posología (veces al día)': '' });
+  addColumns(book, 'Reportes', { 'Departamento del paciente': '' });
+  const [row] = await parse(book);
+  assert.deepEqual(row!.errors, []);
+  assert.equal(row!.report.medicines[0]!.cbdPercent, undefined);
+  assert.ok(!row!.warnings.some(warning => warning.includes('valor no reconocido') || warning.includes('sin equivalencia')));
+});
+
+test('celda con formato de porcentaje de Excel se lee como porcentaje', async () => {
+  const book = fixture();
+  addColumns(book, 'Medicamentos', { 'Dosis/presentación (CBD)': 0.07 });
+  const sheet = book.getWorksheet('Medicamentos')!;
+  sheet.getRow(2).getCell(sheet.getRow(1).cellCount).numFmt = '0%';
+  const [row] = await parse(book);
+  assert.equal(row!.report.medicines[0]!.cbdPercent, 7);
+});
+
+test('acepta composición en ml con su propio límite', async () => {
+  const book = fixture();
+  addColumns(book, 'Medicamentos', { 'Unidad de dosis/presentación': 'ml', 'Dosis/presentación (THC)': 250 });
+  const [row] = await parse(book);
+  assert.equal(row!.report.medicines[0]!.compositionUnit, 'ml');
+  assert.equal(row!.report.medicines[0]!.thcPercent, 250);
+});
+
+for (const [header, value] of [
+  ['Dosis/presentación (CBD)', '150'],
+  ['Dosis/presentación (THC)', '-1'],
+  ['Dosis/presentación (THC)', 'alto'],
+  ['Posología (veces al día)', '1,5'],
+  ['Posología (veces al día)', '0'],
+  ['Posología (cantidad por cada vez)', '0'],
+  // Fuera de los topes realistas (y, sin tope, de las columnas de la base).
+  ['Posología (veces al día)', '25'],
+  ['Posología (cantidad por cada vez)', '100000000'],
+  ['Posología (cantidad por cada vez)', '0,001'],
+  // Solo la unidad, sin número.
+  ['Dosis/presentación (THC)', '%'],
+  ['Dosis/presentación (THC)', 'ml'],
+  // Formatos que Number() aceptaría pero no son números escritos a mano.
+  ['Posología (veces al día)', '0x10'],
+  ['Dosis/presentación (CBD)', '1e2'],
+] as const) {
+  test(`valor inválido en «${header}» (${value}) queda sin dato con una observación`, async () => {
+    const book = fixture();
+    addColumns(book, 'Medicamentos', { [header]: value });
+    const [row] = await parse(book);
+    assert.deepEqual(row!.errors, []);
+    const medicine = row!.report.medicines[0]!;
+    assert.equal(medicine.thcPercent ?? medicine.cbdPercent ?? medicine.dosesPerDay ?? medicine.amountPerDose, undefined);
+    assert.ok(row!.warnings.some(warning => warning.startsWith(`${header}: valor no reconocido`)));
+  });
+}
+
+test('forma de acceso, unidad y departamento desconocidos quedan sin dato con una observación', async () => {
+  const book = fixture();
+  addColumns(book, 'Medicamentos', { 'Forma de acceso': 'Autocultivo', 'Unidad de dosis/presentación': 'mg' });
+  addColumns(book, 'Reportes', { 'Departamento del paciente': 'Buenos Aires' });
+  const [row] = await parse(book);
+  assert.deepEqual(row!.errors, []);
+  assert.equal(row!.report.medicines[0]!.accessForm, undefined);
+  assert.equal(row!.report.medicines[0]!.compositionUnit, 'percent');
+  assert.equal(row!.report.patient.department, undefined);
+  for (const header of ['Forma de acceso', 'Unidad de dosis/presentación', 'Departamento del paciente']) {
+    assert.ok(row!.warnings.some(warning => warning.startsWith(`${header}:`)), header);
+  }
+});
+
+test('solo un «%» sin comillas ni escape en el formato de Excel escala el valor', () => {
+  assert.equal(isPercentFormat('0%'), true);
+  assert.equal(isPercentFormat('0.00%'), true);
+  assert.equal(isPercentFormat('0.0" %"'), false);
+  assert.equal(isPercentFormat('0.0\\%'), false);
+  assert.equal(isPercentFormat('[Red]0.0'), false);
+  assert.equal(isPercentFormat('General'), false);
+  assert.equal(isPercentFormat(undefined), false);
+});
+
+test('celda con «%» como texto del formato no se multiplica por 100', async () => {
+  const book = fixture();
+  addColumns(book, 'Medicamentos', { 'Dosis/presentación (CBD)': 7.5 });
+  const sheet = book.getWorksheet('Medicamentos')!;
+  sheet.getRow(2).getCell(sheet.getRow(1).cellCount).numFmt = '0.0" %"';
+  const [row] = await parse(book);
+  assert.equal(row!.report.medicines[0]!.cbdPercent, 7.5);
+});
+
+test('sin columna de unidad, la unidad sale de los valores', async () => {
+  const book = fixture();
+  addColumns(book, 'Medicamentos', { 'Dosis/presentación (THC)': '5 ml', 'Dosis/presentación (CBD)': '250' });
+  const [row] = await parse(book);
+  const medicine = row!.report.medicines[0]!;
+  assert.equal(medicine.compositionUnit, 'ml');
+  assert.equal(medicine.thcPercent, 5);
+  assert.equal(medicine.cbdPercent, 250);
+});
+
+test('un valor con una unidad distinta a la del medicamento queda sin dato con una observación', async () => {
+  const book = fixture();
+  addColumns(book, 'Medicamentos', {
+    'Unidad de dosis/presentación': '%',
+    'Dosis/presentación (THC)': '5 ml',
+    'Dosis/presentación (CBD)': '7 %',
+  });
+  const [row] = await parse(book);
+  const medicine = row!.report.medicines[0]!;
+  assert.equal(medicine.compositionUnit, 'percent');
+  assert.equal(medicine.thcPercent, undefined);
+  assert.equal(medicine.cbdPercent, 7);
+  assert.ok(row!.warnings.some(warning => warning.startsWith('Dosis/presentación (THC): «5 ml» no coincide')));
+});
+
+test('sin columna de unidad y con unidades mezcladas se descarta lo que no es %', async () => {
+  const book = fixture();
+  addColumns(book, 'Medicamentos', { 'Dosis/presentación (THC)': '5 ml', 'Dosis/presentación (CBD)': '7 %' });
+  const [row] = await parse(book);
+  const medicine = row!.report.medicines[0]!;
+  assert.equal(medicine.compositionUnit, 'percent');
+  assert.equal(medicine.thcPercent, undefined);
+  assert.equal(medicine.cbdPercent, 7);
+  assert.ok(row!.warnings.some(warning => warning.includes('no coincide con la unidad')));
+});
+
+test('punto de miles: se lee si no hay duda y se rechaza si es ambiguo', async () => {
+  const book = fixture();
+  addColumns(book, 'Medicamentos', {
+    'Unidad de dosis/presentación': 'ml',
+    'Dosis/presentación (THC)': '1.000 ml',
+    'Dosis/presentación (CBD)': '1.000,5',
+    'Dosis/presentación (Otro)': '2,5',
+  });
+  const [row] = await parse(book);
+  const medicine = row!.report.medicines[0]!;
+  assert.equal(medicine.thcPercent, undefined);
+  assert.equal(medicine.cbdPercent, 1000.5);
+  assert.equal(medicine.otherPercent, 2.5);
+  assert.ok(row!.warnings.some(warning => warning.startsWith('Dosis/presentación (THC): valor ambiguo «1.000 ml»')));
+});
+
+test('celdas numéricas de Excel con decimales se leen con punto decimal', async () => {
+  const book = fixture();
+  addColumns(book, 'Medicamentos', { 'Dosis/presentación (CBD)': 7.5, 'Posología (cantidad por cada vez)': 0.5 });
+  const [row] = await parse(book);
+  assert.equal(row!.report.medicines[0]!.cbdPercent, 7.5);
+  assert.equal(row!.report.medicines[0]!.amountPerDose, 0.5);
+});
+
+test('celdas numéricas con tres decimales no se toman como punto de miles', async () => {
+  const book = fixture();
+  addColumns(book, 'Medicamentos', { 'Posología (cantidad por cada vez)': 0.125, 'Dosis/presentación (CBD)': 0.07125 });
+  const sheet = book.getWorksheet('Medicamentos')!;
+  sheet.getRow(2).getCell(sheet.getRow(1).cellCount).numFmt = '0.000%';
+  book.getWorksheet('Reportes')!.getRow(1).getCell(12).value = 'Peso (kg)';
+  book.getWorksheet('Reportes')!.getRow(2).getCell(12).value = 3.255;
+  const [row] = await parse(book);
+  const medicine = row!.report.medicines[0]!;
+  assert.equal(medicine.amountPerDose, 0.125);
+  assert.equal(medicine.cbdPercent, 7.125);
+  assert.equal(row!.report.patient.weightKg, 3.255);
+  assert.ok(!row!.warnings.some(warning => warning.includes('ambiguo')));
+  // El original guarda el valor del archivo; el porcentaje no se multiplica.
+  assert.equal(row!.sourceData.medicines[0]!['posologia (cantidad por cada vez)'], '0.125');
+  assert.equal(row!.sourceData.medicines[0]!['dosis/presentacion (cbd)'], '0.07125');
+  assert.equal(row!.sourceData.report['peso (kg)'], '3.255');
+});
+
+test('texto «0.250» se lee como decimal y no como ambiguo', async () => {
+  const book = fixture();
+  addColumns(book, 'Medicamentos', { 'Posología (cantidad por cada vez)': '0.250' });
+  const [row] = await parse(book);
+  assert.equal(row!.report.medicines[0]!.amountPerDose, 0.25);
+  assert.ok(!row!.warnings.some(warning => warning.includes('ambiguo')));
 });

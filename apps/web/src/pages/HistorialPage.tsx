@@ -1,4 +1,4 @@
-import { type ReportHistoryItem } from "@canmedseg/shared";
+import { Permission, hasPermission, type ReportHistoryItem } from "@canmedseg/shared";
 import { useEffect, useMemo, useState } from "react";
 import { Link, Navigate } from "react-router-dom";
 
@@ -152,6 +152,17 @@ export function HistorialPage() {
                 <Link className={styles.link} to={`/historial/${report.id}`}>
                   Ver
                 </Link>
+                {report.editable &&
+                hasPermission(session.permissions, Permission.ReportImport) &&
+                confirmingId !== report.id ? (
+                  <Link
+                    className={styles.link}
+                    to={`/historial/${report.id}?editar=1`}
+                    aria-label={`Editar datos de cannabis del reporte de ${reportTitle(report)}`}
+                  >
+                    Editar
+                  </Link>
+                ) : null}
                 {confirmingId === report.id ? (
                   <>
                     <span className={styles.confirmText}>¿Eliminar este reporte?</span>

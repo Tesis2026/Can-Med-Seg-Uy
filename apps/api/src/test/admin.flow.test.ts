@@ -29,7 +29,7 @@ describe("admin users flow", () => {
     await resetDatabase();
   });
 
-  it("admin crea usuario investigador", async () => {
+  it("admin invita a un investigador", async () => {
     await seedUser({
       email: "admin@test.local",
       password: PASSWORD,
@@ -37,26 +37,24 @@ describe("admin users flow", () => {
     });
     const cookie = await loginAs(app, "admin@test.local", PASSWORD);
 
-    const create = await app.inject({
+    const invite = await app.inject({
       method: "POST",
-      url: "/api/admin/users",
+      url: "/api/admin/invitations",
       headers: { cookie, "content-type": "application/json" },
-      payload: {
-        email: "nuevo@test.local",
-        password: PASSWORD,
-        displayName: "Nuevo Inv",
-        roles: [{ role: "investigador", healthProfessionSubtype: null }],
-      },
+      payload: { email: "nuevo@test.local" },
     });
-    expect(create.statusCode).toBe(201);
+    expect(invite.statusCode, invite.body).toBe(201);
 
     const list = await app.inject({
       method: "GET",
-      url: "/api/admin/users",
+      url: "/api/admin/invitations",
       headers: { cookie },
     });
     expect(list.statusCode).toBe(200);
-    expect(list.json().some((u: { email: string }) => u.email === "nuevo@test.local")).toBe(true);
+    expect(list.json().some((i: { email: string }) => i.email === "nuevo@test.local")).toBe(true);
+
+    const users = await app.inject({ method: "GET", url: "/api/admin/users", headers: { cookie } });
+    expect(users.statusCode).toBe(200);
   });
 
   it("investigador no puede gestionar usuarios", async () => {

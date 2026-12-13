@@ -4,7 +4,7 @@ import { Link, useNavigate, useParams } from "react-router-dom";
 
 import { useSession } from "../features/auth/SessionContext";
 import { acceptInvitation, fetchInvitation } from "../features/auth/invitationApi";
-import { Field, TextInput } from "../features/reporte/FormFields";
+import { Field, PasswordInput, TextInput } from "../features/reporte/FormFields";
 import { ApiError } from "../lib/api";
 
 import styles from "./LoginPage.module.css";
@@ -156,9 +156,8 @@ export function RegistroPage() {
               hint={`Mínimo ${PASSWORD_MIN_LENGTH} caracteres.`}
               error={fieldErrors.password}
             >
-              <TextInput
+              <PasswordInput
                 id="registro-password"
-                type="password"
                 autoComplete="new-password"
                 value={password}
                 hasError={Boolean(fieldErrors.password)}
@@ -171,9 +170,8 @@ export function RegistroPage() {
               required
               error={fieldErrors.confirmation}
             >
-              <TextInput
+              <PasswordInput
                 id="registro-confirmation"
-                type="password"
                 autoComplete="new-password"
                 value={confirmation}
                 hasError={Boolean(fieldErrors.confirmation)}

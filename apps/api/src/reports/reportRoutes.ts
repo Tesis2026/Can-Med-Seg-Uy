@@ -2,6 +2,7 @@ import {
   Permission,
   classifiedReportSchema,
   classifyReportInputSchema,
+  editImportedReportInputSchema,
   hasPermission,
   reportDetailSchema,
   reviewCorrectionInputSchema,
@@ -29,6 +30,14 @@ import {
   listOwnReports,
   updateDraft,
 } from "./reportRepository";
+import {
+  ImportedReportConflictError,
+  ImportedReportInputError,
+  ImportedReportNotFoundError,
+  updateImportedReport,
+  isEditableImportedReport,
+  listReportChanges,
+} from "./importedReportRepository";
 import {
   ReportNotReviewableError,
   ReportReviewNotFoundError,
@@ -275,6 +284,41 @@ export const reportRoutes: FastifyPluginAsync = async (app) => {
     if (!report) {
       return reply.code(404).send({ message: "Reporte no encontrado" });
     }
-    return reportDetailSchema.parse(report);
+    const userId = request.auth.user?.id;
+    const editable = Boolean(
+      report.importDetails && userId &&
+      hasPermission(request.auth.permissions, Permission.ReportImport) &&
+      (await isEditableImportedReport(pool, id, userId)),
+    );
+    const changes = report.importDetails ? await listReportChanges(pool, id) : [];
+    return reportDetailSchema.parse({ ...report, editable, changes });
   });
+
+  /**
+   * Editar la copia de trabajo de un reporte importado propio. El original de
+   * VigiFlow no se toca y cada cambio queda registrado.
+   */
+  app.put(
+    "/reports/:id/imported-copy",
+    { preHandler: requirePermission(Permission.ReportImport) },
+    async (request, reply) => {
+      const { id } = reportParamsSchema.parse(request.params);
+      const parsed = editImportedReportInputSchema.safeParse(request.body);
+      if (!parsed.success) {
+        return reply.code(400).send({ message: parsed.error.issues[0]?.message ?? "Datos inválidos" });
+      }
+      const userId = sessionUserId(request);
+      try {
+        await updateImportedReport(pool, id, userId, parsed.data.report, parsed.data.version);
+      } catch (error) {
+        if (error instanceof ImportedReportNotFoundError) return reply.code(404).send({ message: error.message });
+        if (error instanceof ImportedReportInputError) return reply.code(400).send({ message: error.message });
+        if (error instanceof ImportedReportConflictError) return reply.code(409).send({ message: error.message });
+        throw error;
+      }
+      const report = await getReport(pool, id, { userId, canReview: true });
+      if (!report) return reply.code(404).send({ message: "Reporte no encontrado" });
+      return reportDetailSchema.parse({ ...report, editable: true, changes: await listReportChanges(pool, id) });
+    },
+  );
 };

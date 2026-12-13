@@ -3,7 +3,7 @@ import { useState, type FormEvent } from "react";
 import { Link, useNavigate, useSearchParams } from "react-router-dom";
 
 import { resetPassword } from "../features/auth/authApi";
-import { Field, TextInput } from "../features/reporte/FormFields";
+import { Field, PasswordInput } from "../features/reporte/FormFields";
 import { ApiError } from "../lib/api";
 
 import styles from "./LoginPage.module.css";
@@ -90,9 +90,8 @@ export function RestablecerContrasenaPage() {
               hint={`Mínimo ${PASSWORD_MIN_LENGTH} caracteres.`}
               error={fieldErrors.password}
             >
-              <TextInput
+              <PasswordInput
                 id="reset-password"
-                type="password"
                 autoComplete="new-password"
                 value={password}
                 hasError={Boolean(fieldErrors.password)}
@@ -104,9 +103,8 @@ export function RestablecerContrasenaPage() {
               htmlFor="reset-confirmation"
               error={fieldErrors.confirmation}
             >
-              <TextInput
+              <PasswordInput
                 id="reset-confirmation"
-                type="password"
                 autoComplete="new-password"
                 value={confirmation}
                 hasError={Boolean(fieldErrors.confirmation)}

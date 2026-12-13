@@ -1,5 +1,5 @@
-import { Permission, hasPermission, type ReportImportPreview, type ReportImportResult } from '@canmedseg/shared';
-import { useState } from 'react';
+import { Permission, VIGIFLOW_OPTIONAL_COLUMNS, hasPermission, type ReportImportPreview, type ReportImportResult } from '@canmedseg/shared';
+import { useState, type ReactNode } from 'react';
 import { Link, Navigate } from 'react-router-dom';
 import { useSession } from '../features/auth/SessionContext';
 import { apiFetch } from '../lib/api';
@@ -13,6 +13,38 @@ function readFile(file: File): Promise<string> {
     reader.onerror = () => reject(new Error('No se pudo leer el archivo.'));
     reader.readAsDataURL(file);
   });
+}
+
+type Status = 'ready' | 'duplicate' | 'error';
+
+const STATUS: Record<Status, { label: string; className: string; icon: ReactNode }> = {
+  ready: {
+    label: 'Disponible',
+    className: styles.statusReady!,
+    // Círculo con tilde.
+    icon: <><circle cx="12" cy="12" r="10" /><path d="M7.5 12.5l3 3 6-6.5" /></>,
+  },
+  duplicate: {
+    label: 'Ya importado',
+    className: styles.statusDuplicate!,
+    // Triángulo de advertencia: el reporte se va a omitir.
+    icon: <><path d="M12 3L2 20h20L12 3z" /><path d="M12 10v4" /><path d="M12 17h.01" /></>,
+  },
+  error: {
+    label: 'No se puede importar',
+    className: styles.statusError!,
+    // Círculo con cruz.
+    icon: <><circle cx="12" cy="12" r="10" /><path d="M15 9l-6 6" /><path d="M9 9l6 6" /></>,
+  },
+};
+
+function ImportStatus({ status }: { status: Status }) {
+  const { label, className, icon } = STATUS[status];
+  return <span className={`${styles.status} ${className}`}>
+    <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2"
+      strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">{icon}</svg>
+    {label}
+  </span>;
 }
 
 export function ImportarReportesPage() {
@@ -55,6 +87,13 @@ export function ImportarReportesPage() {
     <section className={styles.card}>
       <h2>Seleccionar archivo</h2>
       <p>Hasta 5 MB por archivo. Primero podrá revisar los datos; todavía no se guardará ningún reporte.</p>
+      <details>
+        <summary>Completar datos de cannabis antes de importar</summary>
+        <p>VigiFlow no exporta la composición, la forma de acceso ni la posología del producto. Si el reporte los menciona en texto libre, puede agregar estas columnas al archivo antes de importarlo. Son opcionales: si faltan o quedan vacías, el dato figura como «Sin dato».</p>
+        <ul>{Object.values(VIGIFLOW_OPTIONAL_COLUMNS).map(column => <li key={column.header}>
+          Hoja {column.sheet}: <strong>{column.header}</strong>. Ejemplo: {column.example}.
+        </li>)}</ul>
+      </details>
       <label htmlFor="vigiflow-file">Archivo Excel de VigiFlow</label>
       <input id="vigiflow-file" type="file" accept=".xlsx" disabled={busy} onChange={event => {
         setFile(event.target.files?.[0] ?? null); setPreview(null); setResult(null); setPayload(null); setError('');
@@ -71,7 +110,7 @@ export function ImportarReportesPage() {
           <td>{row.externalId || `Fila ${row.rowNumber}`}</td>
           <td>{row.report.patient.initials || 'Sin dato'}</td>
           <td>{row.report.events.length} / {row.report.medicines.length}</td>
-          <td>{row.duplicate ? 'Ya importado' : row.errors.length ? 'No se puede importar' : 'Disponible'}
+          <td><ImportStatus status={row.duplicate ? 'duplicate' : row.errors.length ? 'error' : 'ready'} />
             <details><summary>Ver datos y observaciones</summary>
               <p>{row.report.adverseEventDescription || 'Sin descripción'}</p>
               <p>Reacciones: {row.report.events.map(event => event.meddraTerm).join(', ')}</p>
