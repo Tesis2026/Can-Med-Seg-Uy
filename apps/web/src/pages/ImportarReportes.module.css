@@ -16,4 +16,9 @@
 .card li { margin: 8px 0; }
 .card pre { white-space: pre-wrap; overflow-wrap: anywhere; font-size: 12px; }
 .error { color: #a31515; }
+.status { display: inline-flex; align-items: center; gap: 6px; font-weight: 600; }
+.status svg { flex-shrink: 0; }
+.statusReady { color: #067647; }
+.statusDuplicate { color: #a16207; }
+.statusError { color: #b42318; }
 @media (max-width: 600px) { .card { padding: 16px; } .page h1 { font-size: 26px; } }
