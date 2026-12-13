@@ -458,3 +458,19 @@ test('celdas numéricas de Excel con decimales se leen con punto decimal', async
   assert.equal(row!.report.medicines[0]!.cbdPercent, 7.5);
   assert.equal(row!.report.medicines[0]!.amountPerDose, 0.5);
 });
+
+test('celdas numéricas con tres decimales no se toman como punto de miles', async () => {
+  const book = fixture();
+  addColumns(book, 'Medicamentos', { 'Posología (cantidad por cada vez)': 0.125, 'Dosis/presentación (CBD)': 0.07125 });
+  const sheet = book.getWorksheet('Medicamentos')!;
+  sheet.getRow(2).getCell(sheet.getRow(1).cellCount).numFmt = '0.000%';
+  book.getWorksheet('Reportes')!.getRow(1).getCell(12).value = 'Peso (kg)';
+  book.getWorksheet('Reportes')!.getRow(2).getCell(12).value = 3.255;
+  const [row] = await parse(book);
+  const medicine = row!.report.medicines[0]!;
+  assert.equal(medicine.amountPerDose, 0.125);
+  assert.equal(medicine.cbdPercent, 7.125);
+  assert.equal(row!.report.patient.weightKg, 3.255);
+  assert.ok(!row!.warnings.some(warning => warning.includes('ambiguo')));
+  assert.equal(row!.sourceData.medicines[0]!['posologia (cantidad por cada vez)'], '0,125');
+});

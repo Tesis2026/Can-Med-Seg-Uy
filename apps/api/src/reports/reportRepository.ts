@@ -293,8 +293,11 @@ export async function getReport(
   id: string,
   viewer: ReportViewer,
 ): Promise<ReportDetail | null> {
-  const result = await pool.query<ReportRow>(
-    `SELECT id, status, form_data, created_at, submitted_at
+  // La versión (cambios registrados) se lee en la misma consulta que
+  // `form_data`, para que siempre correspondan a la misma copia.
+  const result = await pool.query<ReportRow & { version: number }>(
+    `SELECT id, status, form_data, created_at, submitted_at,
+            (SELECT count(*)::int FROM report_field_changes c WHERE c.report_id = reports.id) AS version
        FROM reports
       WHERE id = $1
         AND status <> 'en_progreso'
@@ -316,6 +319,7 @@ export async function getReport(
     createdAt: row.created_at.toISOString(),
     submittedAt: row.submitted_at.toISOString(),
     report: row.form_data,
+    version: row.version,
   };
 }
 

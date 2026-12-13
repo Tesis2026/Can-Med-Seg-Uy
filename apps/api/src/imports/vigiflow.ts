@@ -1,5 +1,5 @@
 import ExcelJS from 'exceljs';
-import { adverseEventReportDraftSchema, parseDecimalText, MAX_AMOUNT_PER_DOSE, MAX_COMPOSITION_ML, MAX_DOSES_PER_DAY, MIN_AMOUNT_PER_DOSE, UY_DEPARTMENT_LABELS, VIGIFLOW_OPTIONAL_COLUMNS, type ReportImportRow } from '@canmedseg/shared';
+import { adverseEventReportDraftSchema, formatDecimalText, parseDecimalText, MAX_AMOUNT_PER_DOSE, MAX_COMPOSITION_ML, MAX_DOSES_PER_DAY, MIN_AMOUNT_PER_DOSE, UY_DEPARTMENT_LABELS, VIGIFLOW_OPTIONAL_COLUMNS, type ReportImportRow } from '@canmedseg/shared';
 
 type SourceRow = Record<string, string>;
 export type ParsedImportRow = ReportImportRow & { sourceData: { report: SourceRow; medicines: SourceRow[]; reactions: SourceRow[] } };
@@ -47,10 +47,13 @@ function readRows(book: ExcelJS.Workbook, name: string, required: string[]): Sou
     const entry: SourceRow = { __row: String(number) };
     row.eachCell((cell, col) => {
       if (!headers[col]) return;
-      // Excel guarda «7 %» como 0,07 cuando la celda tiene formato de porcentaje.
-      entry[headers[col]!] = typeof cell.value === 'number' && isPercentFormat(cell.numFmt)
-        ? String(Number((cell.value * 100).toFixed(10)))
-        : text(cell.value);
+      // Los números se pasan a texto con coma decimal («0,125»): con punto,
+      // «0.125» se confundiría con un punto de miles. Excel guarda «7 %» como
+      // 0,07 cuando la celda tiene formato de porcentaje.
+      const value = cell.value;
+      entry[headers[col]!] = typeof value === 'number'
+        ? formatDecimalText(isPercentFormat(cell.numFmt) ? Number((value * 100).toFixed(10)) : value)
+        : text(value);
     });
     if (Object.entries(entry).some(([key, value]) => key !== '__row' && value.trim())) rows.push(entry);
   });

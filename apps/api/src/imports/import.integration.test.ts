@@ -121,6 +121,7 @@ test('integración del importador con API y PostgreSQL', { skip: process.env.IMP
 
       assert.equal(detail.json().editable, true);
       assert.deepEqual(detail.json().changes, []);
+      assert.equal(detail.json().version, 0);
       assert.equal((await put(valid, {})).statusCode, 401);
       assert.equal((await put(edited(report => { report.medicines = []; }))).statusCode, 400);
       assert.equal((await put(edited(report => { report.events.pop(); }))).statusCode, 400);
@@ -167,6 +168,7 @@ test('integración del importador con API y PostgreSQL', { skip: process.env.IMP
       );
       assert.deepEqual(body.changes[0].fields.find((change: { field: string }) => change.field === 'medicines.0.cbdPercent'), { field: 'medicines.0.cbdPercent', before: 7, after: 12 });
       assert.equal(body.changes[0].changedBy, 'Prueba importador');
+      assert.equal(body.version, 1);
 
       // Las tablas que usa el dashboard quedan al día y el archivo original no cambia.
       const stored = await pool.query('SELECT cbd_percent::float AS cbd, access_form, doses_per_day FROM report_medicines WHERE report_id = $1', [id]);

@@ -507,6 +507,11 @@ export const reportDetailSchema = z.object({
   editable: z.boolean().optional(),
   /** Cambios registrados sobre los datos completados, del más reciente al más antiguo. */
   changes: z.array(reportChangeSchema).optional(),
+  /**
+   * Versión de `report`: cantidad de cambios registrados, leída junto con el
+   * reporte. Se devuelve al editar para detectar guardados concurrentes.
+   */
+  version: z.number().int().nonnegative().optional(),
 });
 
 export type ReportDetail = z.infer<typeof reportDetailSchema>;
