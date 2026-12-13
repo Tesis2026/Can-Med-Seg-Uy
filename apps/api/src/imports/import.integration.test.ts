@@ -100,20 +100,36 @@ test('integración del importador con API y PostgreSQL', { skip: process.env.IMP
       const byRegion = await getReportTable(pool, { ...query, region: 'montevideo' });
       assert.ok(byRegion.rows.some(row => row.id === id));
     });
-    await t.test('completar datos de cannabis de un reporte importado', async () => {
-      const patch = (body: unknown, headers: Record<string, string> = { cookie }) =>
-        app.inject({ method: 'PATCH', url: `/api/reports/${id}/cannabis-data`, headers, payload: body as Record<string, unknown> });
-      const medicine = { accessForm: 'uso_compasivo', compositionUnit: 'percent', thcPercent: 3, cbdPercent: 12, otherPercent: null, dosesPerDay: 3, amountPerDose: 5 };
-      const valid = { department: 'salto', medicines: [medicine] };
+    await t.test('editar la copia de trabajo de un reporte importado', async () => {
+      const put = (body: unknown, headers: Record<string, string> = { cookie }) =>
+        app.inject({ method: 'PUT', url: `/api/reports/${id}/imported-copy`, headers, payload: body as Record<string, unknown> });
+      const original = detail.json().report;
+      const edited = (change: (report: typeof original) => void) => {
+        const report = structuredClone(original);
+        change(report);
+        return { report };
+      };
+      const valid = edited(report => {
+        report.patient.department = 'salto';
+        report.patient.weightKg = 70.5;
+        report.severityGrade = 'moderado';
+        report.events[1].outcome = 'en_recuperacion';
+        Object.assign(report.medicines[0], { accessForm: 'uso_compasivo', cbdPercent: 12, dosesPerDay: 3 });
+        report.contact.firstName = 'Ana';
+      });
 
       assert.equal(detail.json().editable, true);
       assert.deepEqual(detail.json().changes, []);
-      assert.equal((await patch(valid, {})).statusCode, 401);
-      assert.equal((await patch({ ...valid, medicines: [] })).statusCode, 400);
-      assert.equal((await patch({ ...valid, medicines: [{ ...medicine, cbdPercent: 150 }] })).statusCode, 400);
-      assert.equal((await patch({ ...valid, medicines: [{ ...medicine, dosesPerDay: 1.5 }] })).statusCode, 400);
+      assert.equal((await put(valid, {})).statusCode, 401);
+      assert.equal((await put(edited(report => { report.medicines = []; }))).statusCode, 400);
+      assert.equal((await put(edited(report => { report.events.pop(); }))).statusCode, 400);
+      assert.equal((await put(edited(report => { report.medicines[0].cbdPercent = 150; }))).statusCode, 400);
+      assert.equal((await put(edited(report => { report.medicines[0].dosesPerDay = 1.5; }))).statusCode, 400);
+      assert.equal((await put(edited(report => { report.medicines[0].name = ' '; }))).statusCode, 400);
+      assert.equal((await put(edited(report => { report.patient.initials = 'ABCDE'; }))).statusCode, 400);
+      assert.equal((await put(edited(report => { report.patient.birthDate = '31/02/1990'; }))).statusCode, 400);
 
-      // Otro investigador ve el reporte pero no lo puede completar.
+      // Otro investigador ve el reporte pero no lo puede editar.
       const otherEmail = `import-test-otro-${suffix}@example.invalid`;
       otherUserId = (await auth.api.createUser({ body: { email: otherEmail, password, name: 'Otro investigador', role: 'user' } })).user.id;
       await assignInitialRoles(pool, otherUserId, [{ role: 'investigador', healthProfessionSubtype: null }], null);
@@ -121,18 +137,21 @@ test('integración del importador con API y PostgreSQL', { skip: process.env.IMP
       const otherCookie = otherSignIn.cookies.map(entry => `${entry.name}=${entry.value}`).join('; ');
       const otherDetail = await app.inject({ method: 'GET', url: `/api/reports/${id}`, headers: { cookie: otherCookie } });
       assert.equal(otherDetail.json().editable, false);
-      assert.equal((await patch(valid, { cookie: otherCookie })).statusCode, 404);
+      assert.equal((await put(valid, { cookie: otherCookie })).statusCode, 404);
 
-      const saved = await patch(valid);
+      const saved = await put(valid);
       assert.equal(saved.statusCode, 200, saved.body);
       const body = saved.json();
       assert.equal(body.report.medicines[0].cbdPercent, 12);
-      assert.equal(body.report.medicines[0].accessForm, 'uso_compasivo');
-      assert.equal(body.report.patient.department, 'salto');
+      assert.equal(body.report.patient.weightKg, 70.5);
+      assert.equal(body.report.contact.firstName, 'Ana');
       assert.equal(body.changes.length, 1);
       assert.deepEqual(
         body.changes[0].fields.map((change: { field: string }) => change.field).sort(),
-        ['medicines.0.accessForm', 'medicines.0.cbdPercent', 'medicines.0.dosesPerDay', 'patient.department'],
+        [
+          'contact.firstName', 'events.1.outcome', 'medicines.0.accessForm', 'medicines.0.cbdPercent',
+          'medicines.0.dosesPerDay', 'patient.department', 'patient.weightKg', 'severityGrade',
+        ],
       );
       assert.deepEqual(body.changes[0].fields.find((change: { field: string }) => change.field === 'medicines.0.cbdPercent'), { field: 'medicines.0.cbdPercent', before: 7, after: 12 });
       assert.equal(body.changes[0].changedBy, 'Prueba importador');
@@ -140,6 +159,10 @@ test('integración del importador con API y PostgreSQL', { skip: process.env.IMP
       // Las tablas que usa el dashboard quedan al día y el archivo original no cambia.
       const stored = await pool.query('SELECT cbd_percent::float AS cbd, access_form, doses_per_day FROM report_medicines WHERE report_id = $1', [id]);
       assert.deepEqual(stored.rows[0], { cbd: 12, access_form: 'uso_compasivo', doses_per_day: 3 });
+      const columns = await pool.query('SELECT patient_weight_kg::float AS weight, contact_first_name FROM reports WHERE id = $1', [id]);
+      assert.deepEqual(columns.rows[0], { weight: 70.5, contact_first_name: 'Ana' });
+      const events = await pool.query('SELECT outcome FROM report_adverse_events WHERE report_id = $1 ORDER BY position', [id]);
+      assert.equal(events.rows[1].outcome, 'en_recuperacion');
       assert.equal(body.importDetails.sourceData.medicines[0]['dosis/presentacion (cbd)'], '7');
       const { getReportTable } = await import('../analytics/reportTableRepository');
       const query = { dateField: 'notificacion', page: 1, pageSize: 20, sort: 'submittedAt', direction: 'desc', search: 'Prueba sintética del importador' } as const;
@@ -148,8 +171,10 @@ test('integración del importador con API y PostgreSQL', { skip: process.env.IMP
       assert.ok((await getReportTable(pool, { ...query, region: 'norte' })).rows.some(row => row.id === id));
 
       // Guardar sin cambios no agrega registros; vaciar un dato sí.
-      assert.equal((await patch(valid)).json().changes.length, 1);
-      const cleared = await patch({ ...valid, medicines: [{ ...medicine, cbdPercent: null }] });
+      assert.equal((await put(valid)).json().changes.length, 1);
+      const withoutCbd = structuredClone(valid);
+      delete withoutCbd.report.medicines[0].cbdPercent;
+      const cleared = await put(withoutCbd);
       assert.equal(cleared.json().changes.length, 2);
       assert.equal(cleared.json().report.medicines[0].cbdPercent, undefined);
       assert.deepEqual(cleared.json().changes[0].fields, [{ field: 'medicines.0.cbdPercent', before: 12, after: null }]);

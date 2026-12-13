@@ -64,21 +64,28 @@ genera una observación; no impide importar el reporte. Los valores originales
 se conservan igual en los datos de procedencia. Si se informa la composición,
 deja de generarse la observación sobre la concentración no interpretada.
 
-## Completar datos después de importar
+## Editar la copia de trabajo
 
-Desde el detalle de un reporte importado, quien lo importó puede usar
-**Completar datos de cannabis** para cargar la forma de acceso, la composición
-(THC, CBD, otro y su unidad), la posología y el departamento del paciente. El
-formulario muestra el relato del caso y la dosis informada como referencia.
+Cada reporte importado tiene dos versiones:
 
-- Solo se editan esos campos; el resto viene de VigiFlow y no se modifica.
-- Lo puede hacer el investigador que importó el reporte (`PATCH
-  /api/reports/:id/cannabis-data`). Otro investigador lo ve, pero no lo edita.
+- **Original:** las filas del archivo, en `report_import_details.source_data`.
+  No se modifican nunca y se ven en «Datos originales de VigiFlow».
+- **Copia de trabajo:** el reporte ya traducido al formato del sistema
+  (`reports.form_data` y las tablas que usa el dashboard). Es la que se edita.
+
+Desde el historial, **Editar** abre la misma pantalla de «Ver» con los campos
+de la copia editables. Así se pueden completar los datos que VigiFlow no
+exporta, como la forma de acceso, la composición o el departamento, o
+corregir otros datos.
+
+- Se editan los valores, no la cantidad de reacciones, medicamentos o
+  concomitantes. La imagen del envase no se edita.
+- Lo puede hacer el investigador que importó el reporte (`PUT
+  /api/reports/:id/imported-copy`). Otro investigador lo ve, pero no lo edita.
 - Cada guardado queda en `report_field_changes`: quién, cuándo y cada campo con
   su valor anterior y el nuevo. El detalle muestra ese historial.
 - Se actualizan `form_data` y las tablas que usa el dashboard, así que los
-  filtros y las exportaciones reflejan los datos completados.
-- Los datos originales del archivo siguen intactos en `source_data`.
+  filtros y las exportaciones reflejan la copia editada.
 
 ## Validación y duplicados
 

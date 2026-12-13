@@ -1,9 +1,9 @@
 import { type ReportDetail } from "@canmedseg/shared";
 import { useEffect, useState } from "react";
-import { Link, Navigate, useLocation, useParams } from "react-router-dom";
+import { Link, Navigate, useLocation, useParams, useSearchParams } from "react-router-dom";
 
 import { useSession } from "../features/auth/SessionContext";
-import { CompletarDatosCannabis } from "../features/reporte/CompletarDatosCannabis";
+import { EditarReporteImportado } from "../features/reporte/EditarReporteImportado";
 import { HistorialCambios } from "../features/reporte/HistorialCambios";
 import {
   ReportDetailView,
@@ -16,7 +16,8 @@ import styles from "./MisReportes.module.css";
 
 /**
  * Frame «Detalle de reporte enviado» del .pen: vista de solo lectura con los
- * datos tal como se enviaron (RF-6.1).
+ * datos tal como se enviaron (RF-6.1). Con `?editar=1`, en un reporte importado
+ * propio, la misma vista permite editar la copia de trabajo.
  */
 export function DetalleReportePage() {
   const { id = "" } = useParams();
@@ -29,8 +30,11 @@ export function DetalleReportePage() {
   const { session, loading: sessionLoading } = useSession();
   const [detail, setDetail] = useState<ReportDetail | null>(null);
   const [error, setError] = useState<string | null>(null);
-  const [editing, setEditing] = useState(false);
+  const [searchParams, setSearchParams] = useSearchParams();
+  const editing = Boolean(detail?.editable) && searchParams.get("editar") === "1";
   const [saved, setSaved] = useState(false);
+  /** Cierra el formulario de edición (se abre desde «Editar» en el historial). */
+  const closeEditor = () => setSearchParams({}, { replace: true });
 
   useEffect(() => {
     if (!session.authenticated || !id) return;
@@ -82,37 +86,26 @@ export function DetalleReportePage() {
                 Enviado el {formatReportDateTime(detail.submittedAt)}
               </p>
             </div>
-            {detail.editable && !editing ? (
-              <button
-                type="button"
-                className={styles.primary}
-                onClick={() => {
-                  setEditing(true);
-                  setSaved(false);
-                }}
-              >
-                Completar datos de cannabis
-              </button>
-            ) : null}
           </div>
           {saved ? (
             <p className={styles.state} role="status">
               Datos guardados.
             </p>
           ) : null}
+          <HistorialCambios changes={detail.changes ?? []} report={detail.report} />
           {editing ? (
-            <CompletarDatosCannabis
+            <EditarReporteImportado
               detail={detail}
-              onCancel={() => setEditing(false)}
+              onCancel={closeEditor}
               onSaved={(updated) => {
                 setDetail(updated);
-                setEditing(false);
+                closeEditor();
                 setSaved(true);
               }}
             />
-          ) : null}
-          <HistorialCambios changes={detail.changes ?? []} medicines={detail.report.medicines} />
-          <ReportDetailView detail={detail} />
+          ) : (
+            <ReportDetailView detail={detail} />
+          )}
         </>
       ) : null}
     </div>

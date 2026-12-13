@@ -2,7 +2,7 @@ import {
   Permission,
   classifiedReportSchema,
   classifyReportInputSchema,
-  completeImportedReportInputSchema,
+  editImportedReportInputSchema,
   hasPermission,
   reportDetailSchema,
   reviewCorrectionInputSchema,
@@ -33,7 +33,7 @@ import {
 import {
   ImportedReportInputError,
   ImportedReportNotFoundError,
-  completeImportedReport,
+  updateImportedReport,
   isEditableImportedReport,
   listReportChanges,
 } from "./importedReportRepository";
@@ -294,22 +294,21 @@ export const reportRoutes: FastifyPluginAsync = async (app) => {
   });
 
   /**
-   * Completar a mano los datos de cannabis de un reporte importado propio
-   * (forma de acceso, composición, posología y departamento). El resto del
-   * reporte viene de VigiFlow y no se edita. Cada cambio queda registrado.
+   * Editar la copia de trabajo de un reporte importado propio. El original de
+   * VigiFlow no se toca y cada cambio queda registrado.
    */
-  app.patch(
-    "/reports/:id/cannabis-data",
+  app.put(
+    "/reports/:id/imported-copy",
     { preHandler: requirePermission(Permission.ReportImport) },
     async (request, reply) => {
       const { id } = reportParamsSchema.parse(request.params);
-      const parsed = completeImportedReportInputSchema.safeParse(request.body);
+      const parsed = editImportedReportInputSchema.safeParse(request.body);
       if (!parsed.success) {
         return reply.code(400).send({ message: parsed.error.issues[0]?.message ?? "Datos inválidos" });
       }
       const userId = sessionUserId(request);
       try {
-        await completeImportedReport(pool, id, userId, parsed.data);
+        await updateImportedReport(pool, id, userId, parsed.data.report);
       } catch (error) {
         if (error instanceof ImportedReportNotFoundError) return reply.code(404).send({ message: error.message });
         if (error instanceof ImportedReportInputError) return reply.code(400).send({ message: error.message });

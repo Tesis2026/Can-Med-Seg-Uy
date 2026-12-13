@@ -13,7 +13,6 @@ import {
   reviewSummarySchema,
   type AdverseEventReportDraft,
   type ClassifyReportInput,
-  type CompleteImportedReportInput,
   type CreatedReport,
   type NotifierStats,
   type ReviewSummary,
@@ -60,16 +59,16 @@ export async function fetchReport(id: string): Promise<ReportDetail> {
   );
 }
 
-/** Completa los datos de cannabis de un reporte importado de VigiFlow. */
-export async function completeImportedReport(
+/** Guarda la copia de trabajo editada de un reporte importado de VigiFlow. */
+export async function updateImportedReport(
   id: string,
-  input: CompleteImportedReportInput,
+  report: AdverseEventReportDraft,
 ): Promise<ReportDetail> {
   return reportDetailSchema.parse(
-    await apiFetch(`/api/reports/${id}/cannabis-data`, {
-      method: "PATCH",
-      body: input,
-      fallbackMessage: "No se pudieron guardar los datos.",
+    await apiFetch(`/api/reports/${id}/imported-copy`, {
+      method: "PUT",
+      body: { report },
+      fallbackMessage: "No se pudieron guardar los cambios.",
     }),
   );
 }

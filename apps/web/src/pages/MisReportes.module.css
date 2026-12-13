@@ -437,3 +437,21 @@
     font-size: 22px;
   }
 }
+
+/* Edición en el lugar de la copia de un reporte importado. */
+.detailFieldEdit select,
+.detailFieldEdit input,
+.detailFieldEdit textarea,
+.detailFieldEdit > div {
+  max-width: none;
+}
+
+.detailRequired {
+  color: #b42318;
+}
+
+.detailError {
+  margin: 0;
+  color: #b42318;
+  font-size: 13px;
+}

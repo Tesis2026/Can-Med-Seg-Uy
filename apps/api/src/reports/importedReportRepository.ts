@@ -1,17 +1,16 @@
 import {
-  COMPLETABLE_MEDICINE_FIELDS,
   adverseEventReportDraftSchema,
   type AdverseEventReportDraft,
-  type CompleteImportedReportInput,
   type ReportChange,
 } from "@canmedseg/shared";
 import type { Pool } from "pg";
 
+import { SUBMITTED_COLUMNS, replaceNestedRows, submittedValues } from "./reportRepository";
+
 /**
- * Completar a mano los datos de cannabis de un reporte importado de VigiFlow.
- * Solo se tocan la forma de acceso, la composición, la posología y el
- * departamento; el resto viene de la fuente oficial y no se edita. Cada guardado
- * queda registrado en `report_field_changes`.
+ * Edición de la copia de trabajo de un reporte importado de VigiFlow. Las filas
+ * originales del archivo quedan en `report_import_details.source_data` y no se
+ * tocan. Cada guardado queda registrado en `report_field_changes`.
  */
 
 export class ImportedReportNotFoundError extends Error {
@@ -22,11 +21,36 @@ export class ImportedReportNotFoundError extends Error {
 
 export class ImportedReportInputError extends Error {}
 
-type ChangeValue = string | number | null;
+type ChangeValue = string | number | boolean | null;
 type FieldChange = { field: string; before: ChangeValue; after: ChangeValue };
 
-const valueOf = (value: unknown): ChangeValue =>
-  typeof value === "string" || typeof value === "number" ? value : null;
+/** Campos que no son datos del reporte y no se comparan. */
+const IGNORED = new Set(["status", "currentStep", "contact.sendEmailReceipt"]);
+
+/** Aplana el reporte en `ruta → valor` (p. ej. `medicines.0.thcPercent → 7`). */
+function flatten(value: unknown, path = "", out = new Map<string, ChangeValue>()): Map<string, ChangeValue> {
+  if (Array.isArray(value)) {
+    value.forEach((item, index) => flatten(item, `${path}.${index}`, out));
+  } else if (value !== null && typeof value === "object") {
+    for (const [key, item] of Object.entries(value)) flatten(item, path ? `${path}.${key}` : key, out);
+  } else if (!IGNORED.has(path)) {
+    const plain = typeof value === "string" || typeof value === "number" || typeof value === "boolean";
+    out.set(path, plain && value !== "" ? value : null);
+  }
+  return out;
+}
+
+function diff(before: AdverseEventReportDraft, after: AdverseEventReportDraft): FieldChange[] {
+  const previous = flatten(before);
+  const next = flatten(after);
+  const changes: FieldChange[] = [];
+  for (const field of new Set([...previous.keys(), ...next.keys()])) {
+    const from = previous.get(field) ?? null;
+    const to = next.get(field) ?? null;
+    if (from !== to) changes.push({ field, before: from, after: to });
+  }
+  return changes;
+}
 
 /** Condición SQL de un reporte importado que el usuario puede completar. */
 const EDITABLE_CONDITION = `import_source = 'vigiflow' AND notifier_user_id = $2
@@ -54,14 +78,14 @@ export async function listReportChanges(pool: Pool, id: string): Promise<ReportC
 }
 
 /**
- * Aplica los datos completados y devuelve los campos que cambiaron. Si nada
- * cambió, no escribe ni registra nada.
+ * Guarda la copia editada y devuelve los campos que cambiaron. Si nada cambió,
+ * no escribe ni registra nada.
  */
-export async function completeImportedReport(
+export async function updateImportedReport(
   pool: Pool,
   id: string,
   userId: string,
-  input: CompleteImportedReportInput,
+  input: AdverseEventReportDraft,
 ): Promise<FieldChange[]> {
   const client = await pool.connect();
   try {
@@ -74,58 +98,42 @@ export async function completeImportedReport(
     if (!row) throw new ImportedReportNotFoundError();
 
     const report = adverseEventReportDraftSchema.parse(row.form_data);
-    if (input.medicines.length !== report.medicines.length) {
-      throw new ImportedReportInputError(
-        `El reporte tiene ${report.medicines.length} medicamentos y se recibieron ${input.medicines.length}.`,
-      );
+    for (const [list, label] of [
+      ["events", "reacciones"],
+      ["medicines", "medicamentos"],
+      ["concomitantTreatments", "tratamientos concomitantes"],
+    ] as const) {
+      if (input[list].length !== report[list].length) {
+        throw new ImportedReportInputError(
+          `El reporte tiene ${report[list].length} ${label} y se recibieron ${input[list].length}.`,
+        );
+      }
     }
 
-    const changes: FieldChange[] = [];
-    const before = report.patient.department ?? null;
-    const after = input.department;
-    if (before !== after) changes.push({ field: "patient.department", before, after });
-
-    const medicines = report.medicines.map((medicine, position) => {
-      const next = input.medicines[position]!;
-      const updated = { ...medicine };
-      for (const field of COMPLETABLE_MEDICINE_FIELDS) {
-        const previous = valueOf(medicine[field]);
-        const value = next[field];
-        if (previous === value) continue;
-        changes.push({ field: `medicines.${position}.${field}`, before: previous, after: value });
-        Object.assign(updated, { [field]: value ?? undefined });
-      }
-      return updated;
+    // Lo que no es un dato editable se conserva del reporte guardado.
+    const updated = adverseEventReportDraftSchema.parse({
+      ...input,
+      status: report.status,
+      currentStep: report.currentStep,
+      medicines: input.medicines.map((medicine, position) => ({
+        ...medicine,
+        packageImageName: report.medicines[position]!.packageImageName,
+      })),
+      contact: { ...input.contact, sendEmailReceipt: report.contact.sendEmailReceipt },
     });
 
+    const changes = diff(report, updated);
     if (changes.length === 0) {
       await client.query("ROLLBACK");
       return [];
     }
 
-    const updatedReport = adverseEventReportDraftSchema.parse({
-      ...report,
-      patient: { ...report.patient, department: input.department ?? undefined },
-      medicines,
-    });
-
+    const assignments = SUBMITTED_COLUMNS.map((column, index) => `${column} = $${index + 2}`).join(", ");
     await client.query(
-      `UPDATE reports SET form_data = $2, patient_department = $3, updated_at = now() WHERE id = $1`,
-      [id, JSON.stringify(updatedReport), updatedReport.patient.department ?? null],
+      `UPDATE reports SET ${assignments}, updated_at = now() WHERE id = $1`,
+      [id, ...submittedValues(updated)],
     );
-    for (const [position, medicine] of updatedReport.medicines.entries()) {
-      await client.query(
-        `UPDATE report_medicines
-            SET access_form = $3, composition_unit = $4, thc_percent = $5, cbd_percent = $6,
-                other_percent = $7, doses_per_day = $8, amount_per_dose = $9
-          WHERE report_id = $1 AND position = $2`,
-        [
-          id, position, medicine.accessForm ?? null, medicine.compositionUnit,
-          medicine.thcPercent ?? null, medicine.cbdPercent ?? null, medicine.otherPercent ?? null,
-          medicine.dosesPerDay ?? null, medicine.amountPerDose ?? null,
-        ],
-      );
-    }
+    await replaceNestedRows(client, id, updated);
     await client.query(
       `INSERT INTO report_field_changes (report_id, changed_by, changes) VALUES ($1, $2, $3)`,
       [id, userId, JSON.stringify(changes)],
