@@ -30,7 +30,7 @@ Las fechas completas `AAAAMMDD`, `AAAA-MM-DD` y `DD/MM/AAAA` se convierten a
 generan una observación; sin fecha de recepción inicial válida no se importa.
 
 No se deduce el departamento del paciente ni el país del evento de la dirección
-del notificador. No se asume que un número de identificación sea una cédula.
+del notificador (el departamento se puede informar con una columna opcional). No se asume que un número de identificación sea una cédula.
 Una concentración genérica (por ejemplo «10 %» de Cannabis sativa) no se asigna
 automáticamente a THC o CBD. Tampoco se infieren causalidad, gravedad OMS,
 enfermedades previas, email o teléfono. Los datos ausentes permanecen vacíos.
@@ -40,6 +40,29 @@ Cada importación conserva las filas originales de las tres hojas, las advertenc
 el nombre y hash del archivo, el investigador y la fecha de importación. El detalle
 del reporte muestra la procedencia y los datos originales, incluidos los campos
 que no tienen equivalente en el formulario.
+
+## Columnas opcionales para datos de cannabis
+
+VigiFlow no exporta la composición, la forma de acceso, la posología ni el
+departamento del paciente. Si el reporte los menciona en texto libre (caso
+narrativo, dosis, concentración), el investigador puede agregar estas columnas
+al archivo antes de importarlo. Llevan los mismos nombres que los campos del
+formulario y se definen en `VIGIFLOW_OPTIONAL_COLUMNS` del paquete compartido.
+
+| Hoja | Columna | Valores admitidos |
+| --- | --- | --- |
+| Reportes | Departamento del paciente | Nombre del departamento, con o sin tildes. |
+| Medicamentos | Forma de acceso | Farmacia comunitaria, Farmacia institucional, Uso compasivo u Otra. |
+| Medicamentos | Unidad de dosis/presentación | `%` o `ml`. Si se omite, `%`. |
+| Medicamentos | Dosis/presentación (THC), (CBD), (Otro) | Número de 0 a 100 si la unidad es `%`; admite coma decimal, el signo `%` y celdas con formato de porcentaje de Excel. |
+| Medicamentos | Posología (veces al día) | Entero positivo. |
+| Medicamentos | Posología (cantidad por cada vez) | Número positivo. |
+
+Son opcionales: si la columna no existe o la celda está vacía, el dato queda
+vacío («Sin dato»), sin observaciones. Un valor que no se reconoce queda vacío y
+genera una observación; no impide importar el reporte. Los valores originales
+se conservan igual en los datos de procedencia. Si se informa la composición,
+deja de generarse la observación sobre la concentración no interpretada.
 
 ## Validación y duplicados
 

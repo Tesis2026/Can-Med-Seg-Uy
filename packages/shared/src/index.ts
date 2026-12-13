@@ -249,3 +249,4 @@ export {
   type ResetPasswordInput,
 } from "./schemas/adminUsers";
 export type { ReportImportRow, ReportImportPreview, ReportImportResult } from './schemas/reportImport';
+export { VIGIFLOW_OPTIONAL_COLUMNS } from './schemas/reportImport';

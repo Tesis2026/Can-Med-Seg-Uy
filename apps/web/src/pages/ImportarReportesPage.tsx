@@ -1,4 +1,4 @@
-import { Permission, hasPermission, type ReportImportPreview, type ReportImportResult } from '@canmedseg/shared';
+import { Permission, VIGIFLOW_OPTIONAL_COLUMNS, hasPermission, type ReportImportPreview, type ReportImportResult } from '@canmedseg/shared';
 import { useState } from 'react';
 import { Link, Navigate } from 'react-router-dom';
 import { useSession } from '../features/auth/SessionContext';
@@ -55,6 +55,13 @@ export function ImportarReportesPage() {
     <section className={styles.card}>
       <h2>Seleccionar archivo</h2>
       <p>Hasta 5 MB por archivo. Primero podrá revisar los datos; todavía no se guardará ningún reporte.</p>
+      <details>
+        <summary>Completar datos de cannabis antes de importar</summary>
+        <p>VigiFlow no exporta la composición, la forma de acceso ni la posología del producto. Si el reporte los menciona en texto libre, puede agregar estas columnas al archivo antes de importarlo. Son opcionales: si faltan o quedan vacías, el dato figura como «Sin dato».</p>
+        <ul>{Object.values(VIGIFLOW_OPTIONAL_COLUMNS).map(column => <li key={column.header}>
+          Hoja {column.sheet}: <strong>{column.header}</strong>. Ejemplo: {column.example}.
+        </li>)}</ul>
+      </details>
       <label htmlFor="vigiflow-file">Archivo Excel de VigiFlow</label>
       <input id="vigiflow-file" type="file" accept=".xlsx" disabled={busy} onChange={event => {
         setFile(event.target.files?.[0] ?? null); setPreview(null); setResult(null); setPayload(null); setError('');

@@ -23,12 +23,14 @@ test('integración del importador con API y PostgreSQL', { skip: process.env.IMP
     const book = new ExcelJS.Workbook();
     const externalId = `IMPORT-TEST-${suffix}`;
     book.addWorksheet('Reportes').addRows([
-      ['Número de identificación único mundial', 'Iniciales', 'Sexo', 'Caso narrativo', 'Fecha de recepción inicial'],
-      [externalId, 'TT', '', 'Prueba sintética del importador', 20261001],
+      ['Número de identificación único mundial', 'Iniciales', 'Sexo', 'Caso narrativo', 'Fecha de recepción inicial', 'Departamento del paciente'],
+      [externalId, 'TT', '', 'Prueba sintética del importador', 20261001, 'Montevideo'],
     ]);
     book.addWorksheet('Medicamentos').addRows([
-      ['Número de identificación único mundial', 'Rol del medicamento', 'Nombre del medicamento (patente-WHODrug)'],
-      [externalId, 'Sospechoso', 'Medicamento de prueba'],
+      ['Número de identificación único mundial', 'Rol del medicamento', 'Nombre del medicamento (patente-WHODrug)',
+        'Forma de acceso', 'Unidad de dosis/presentación', 'Dosis/presentación (THC)', 'Dosis/presentación (CBD)',
+        'Posología (veces al día)', 'Posología (cantidad por cada vez)'],
+      [externalId, 'Sospechoso', 'Medicamento de prueba', 'Farmacia comunitaria', '%', 3, 7, 2, 5],
       [externalId, 'Concomitante', 'Concomitante de prueba'],
     ]);
     book.addWorksheet('Reacciones').addRows([
@@ -79,6 +81,24 @@ test('integración del importador con API y PostgreSQL', { skip: process.env.IMP
     assert.equal(detail.json().importDetails.externalId, externalId);
     assert.equal(detail.json().report.events.length, 2);
     assert.equal(detail.json().report.concomitantTreatments.length, 1);
+    await t.test('columnas opcionales de cannabis se guardan y se pueden filtrar', async () => {
+      const medicine = detail.json().report.medicines[0];
+      assert.equal(medicine.accessForm, 'farmacia_comunitaria');
+      assert.equal(medicine.compositionUnit, 'percent');
+      assert.equal(medicine.thcPercent, 3);
+      assert.equal(medicine.cbdPercent, 7);
+      assert.equal(medicine.dosesPerDay, 2);
+      assert.equal(medicine.amountPerDose, 5);
+      assert.equal(detail.json().report.patient.department, 'montevideo');
+      const { getReportTable } = await import('../analytics/reportTableRepository');
+      const query = { dateField: 'notificacion', page: 1, pageSize: 20, sort: 'submittedAt', direction: 'desc', search: 'Prueba sintética del importador' } as const;
+      const inRange = await getReportTable(pool, { ...query, cbd: '5_10' });
+      assert.ok(inRange.rows.some(row => row.id === id));
+      const outOfRange = await getReportTable(pool, { ...query, cbd: '10_20' });
+      assert.ok(!outOfRange.rows.some(row => row.id === id));
+      const byRegion = await getReportTable(pool, { ...query, region: 'montevideo' });
+      assert.ok(byRegion.rows.some(row => row.id === id));
+    });
     const stored = await pool.query('SELECT is_serious FROM report_adverse_events WHERE report_id = $1 ORDER BY position', [id]);
     assert.equal(stored.rows[0].is_serious, null);
     const { getReportTable } = await import('../analytics/reportTableRepository');
