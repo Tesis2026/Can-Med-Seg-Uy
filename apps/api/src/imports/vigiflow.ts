@@ -1,5 +1,5 @@
 import ExcelJS from 'exceljs';
-import { adverseEventReportDraftSchema, MAX_COMPOSITION_ML, UY_DEPARTMENT_LABELS, VIGIFLOW_OPTIONAL_COLUMNS, type ReportImportRow } from '@canmedseg/shared';
+import { adverseEventReportDraftSchema, MAX_AMOUNT_PER_DOSE, MAX_COMPOSITION_ML, MAX_DOSES_PER_DAY, MIN_AMOUNT_PER_DOSE, UY_DEPARTMENT_LABELS, VIGIFLOW_OPTIONAL_COLUMNS, type ReportImportRow } from '@canmedseg/shared';
 
 type SourceRow = Record<string, string>;
 export type ParsedImportRow = ReportImportRow & { sourceData: { report: SourceRow; medicines: SourceRow[]; reactions: SourceRow[] } };
@@ -22,6 +22,15 @@ function text(value: ExcelJS.CellValue): string {
   return String(value).trim();
 }
 
+/**
+ * Si el formato numérico de Excel escala el valor como porcentaje. Un «%» entre
+ * comillas, escapado con «\» o dentro de corchetes es solo texto y no escala.
+ */
+export function isPercentFormat(format: string | undefined): boolean {
+  if (!format) return false;
+  return format.replace(/"[^"]*"/g, '').replace(/\\./g, '').replace(/\[[^\]]*\]/g, '').includes('%');
+}
+
 function readRows(book: ExcelJS.Workbook, name: string, required: string[]): SourceRow[] {
   const sheet = book.worksheets.find(s => normalize(s.name) === normalize(name));
   if (!sheet) throw new ImportFileError(`Falta la hoja «${name}».`);
@@ -39,13 +48,20 @@ function readRows(book: ExcelJS.Workbook, name: string, required: string[]): Sou
     row.eachCell((cell, col) => {
       if (!headers[col]) return;
       // Excel guarda «7 %» como 0,07 cuando la celda tiene formato de porcentaje.
-      entry[headers[col]!] = typeof cell.value === 'number' && cell.numFmt?.includes('%')
+      entry[headers[col]!] = typeof cell.value === 'number' && isPercentFormat(cell.numFmt)
         ? String(Number((cell.value * 100).toFixed(10)))
         : text(cell.value);
     });
     if (Object.entries(entry).some(([key, value]) => key !== '__row' && value.trim())) rows.push(entry);
   });
   return rows;
+}
+
+/** Unidad escrita al final de un valor de composición («7 %», «5 ml»). */
+function unitSuffix(raw: string): 'percent' | 'ml' | undefined {
+  const match = /(%|ml)$/i.exec(raw.trim());
+  if (!match) return undefined;
+  return match[1] === '%' ? 'percent' : 'ml';
 }
 
 export function parseVigiDate(value: string): string {
@@ -170,9 +186,15 @@ export async function parseVigiFlow(buffer: Buffer): Promise<ParsedImportRow[]> 
       if (raw && !parsed) warnings.push(`${key}: fecha incompleta o inválida «${raw}»; se conserva solo en el original.`);
       return parsed;
     };
-    const amount = (row: SourceRow, key: string, { min, max, integer: whole }: { min: number; max: number; integer?: boolean }) => {
+    const amount = (row: SourceRow, key: string, { min, max, integer: whole, unit }: { min: number; max: number; integer?: boolean; unit?: 'percent' | 'ml' }) => {
       const raw = get(row, key);
       if (!raw) return undefined;
+      // En la composición, «%» o «ml» tiene que coincidir con la unidad del medicamento.
+      const suffix = unitSuffix(raw);
+      if (unit && suffix && suffix !== unit) {
+        warnings.push(`${key}: «${raw}» no coincide con la unidad del medicamento (${unit === 'ml' ? 'ml' : '%'}); queda sin dato.`);
+        return undefined;
+      }
       const value = Number(raw.replace(/\s*(%|ml)$/i, '').replace(',', '.'));
       if (!Number.isFinite(value) || value < min || value > max || (whole && !Number.isInteger(value))) {
         warnings.push(`${key}: valor no reconocido «${raw}»; queda sin dato.`);
@@ -242,11 +264,15 @@ export async function parseVigiFlow(buffer: Buffer): Promise<ParsedImportRow[]> 
     }
     const medName = (row: SourceRow) => get(row, 'Nombre del medicamento (patente-WHODrug)') || get(row, 'Nombre del medicamento tal como fue reportado por el notificador inicial / original');
     const mappedMeds = implicated.map(row => {
-      const unit = (mapped(row, OPTIONAL_COLUMNS.compositionUnit, COMPOSITION_UNITS) ?? 'percent') as 'percent' | 'ml';
+      // Sin columna de unidad, la unidad sale de los valores («5 ml») si todos coinciden.
+      const suffixes = new Set([OPTIONAL_COLUMNS.thc, OPTIONAL_COLUMNS.cbd, OPTIONAL_COLUMNS.other]
+        .map(key => unitSuffix(get(row, key))).filter(Boolean));
+      const inferred = suffixes.size === 1 ? [...suffixes][0] : undefined;
+      const unit = (mapped(row, OPTIONAL_COLUMNS.compositionUnit, COMPOSITION_UNITS) ?? inferred ?? 'percent') as 'percent' | 'ml';
       const maxComposition = unit === 'ml' ? MAX_COMPOSITION_ML : 100;
-      const thcPercent = amount(row, OPTIONAL_COLUMNS.thc, { min: 0, max: maxComposition });
-      const cbdPercent = amount(row, OPTIONAL_COLUMNS.cbd, { min: 0, max: maxComposition });
-      const otherPercent = amount(row, OPTIONAL_COLUMNS.other, { min: 0, max: maxComposition });
+      const thcPercent = amount(row, OPTIONAL_COLUMNS.thc, { min: 0, max: maxComposition, unit });
+      const cbdPercent = amount(row, OPTIONAL_COLUMNS.cbd, { min: 0, max: maxComposition, unit });
+      const otherPercent = amount(row, OPTIONAL_COLUMNS.other, { min: 0, max: maxComposition, unit });
       const declared = [thcPercent, cbdPercent, otherPercent].some(value => value !== undefined);
       if (get(row, 'Concentración') && !declared) warnings.push(`${medName(row)}: concentración conservada en el original; no se infiere composición THC/CBD.`);
       if (get(row, 'Intervalo de dosificación')) warnings.push(`${medName(row)}: intervalo conservado en el original; no se infieren tomas diarias.`);
@@ -266,8 +292,8 @@ export async function parseVigiFlow(buffer: Buffer): Promise<ParsedImportRow[]> 
         administrationDurationDays: duration(row),
         accessForm: mapped(row, OPTIONAL_COLUMNS.accessForm, ACCESS_FORMS),
         compositionUnit: unit, thcPercent, cbdPercent, otherPercent,
-        dosesPerDay: amount(row, OPTIONAL_COLUMNS.dosesPerDay, { min: 1, max: 2147483647, integer: true }),
-        amountPerDose: amount(row, OPTIONAL_COLUMNS.amountPerDose, { min: Number.MIN_VALUE, max: Number.MAX_SAFE_INTEGER }),
+        dosesPerDay: amount(row, OPTIONAL_COLUMNS.dosesPerDay, { min: 1, max: MAX_DOSES_PER_DAY, integer: true }),
+        amountPerDose: amount(row, OPTIONAL_COLUMNS.amountPerDose, { min: MIN_AMOUNT_PER_DOSE, max: MAX_AMOUNT_PER_DOSE }),
         indicationText: get(row, 'Indicación (MedDRA)') || get(row, 'Indicación tal como fue reportado por el notificador primario / original'),
         actionTaken: mapped(row, 'Acción tomada', {
           'medicamento retirado': 'retirado', 'dosis reducida': 'dosis_reducida', 'dosis aumentada': 'dosis_aumentada',

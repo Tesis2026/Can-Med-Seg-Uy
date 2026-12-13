@@ -65,6 +65,18 @@ export type Patient = z.infer<typeof patientSchema>;
  */
 export const MAX_COMPOSITION_ML = 100000;
 
+/**
+ * Topes de la posología: valores realistas (una toma por hora como máximo y
+ * hasta 1000 gotas o ml por toma). El mínimo es lo menor que guarda la base,
+ * que usa dos decimales.
+ */
+export const MAX_DOSES_PER_DAY = 24;
+export const MIN_AMOUNT_PER_DOSE = 0.01;
+export const MAX_AMOUNT_PER_DOSE = 1000;
+
+/** Tope de las columnas `integer` de PostgreSQL. */
+export const MAX_DB_INTEGER = 2147483647;
+
 /** 17.0 Indicador de gravedad (criterio único). */
 export const seriousnessCriterionSchema = z.enum([
   "muerte",
@@ -394,19 +406,25 @@ export const editImportedReportInputSchema = z.object({
     const formDate = (path: (string | number)[], value: string | undefined) => {
       if (value && !isFormDate(value)) issue(path, "Fecha inválida (dd/mm/aaaa)");
     };
+    // Las columnas decimales guardan dos decimales: se compara el valor redondeado.
     const below = (path: (string | number)[], value: number | undefined, limit: number) => {
-      if (value !== undefined && value >= limit) issue(path, "Valor fuera del rango admitido");
+      if (value !== undefined && Math.round(value * 100) / 100 >= limit) issue(path, "Valor fuera del rango admitido");
+    };
+    const atMost = (path: (string | number)[], value: number | undefined, max: number) => {
+      if (value !== undefined && value > max) issue(path, `El valor no puede superar ${max}`);
     };
 
     maxLength(["patient", "initials"], report.patient.initials, 4);
     formDate(["patient", "birthDate"], report.patient.birthDate);
     below(["patient", "weightKg"], report.patient.weightKg, 10000);
     below(["patient", "heightM"], report.patient.heightM, 100);
+    atMost(["patient", "ageAtEventStart"], report.patient.ageAtEventStart, MAX_DB_INTEGER);
     maxLength(["previousDiseases"], report.previousDiseases, 500);
     report.events.forEach((event, index) => {
       if (!event.meddraTerm.trim()) issue(["events", index, "meddraTerm"], "Campo obligatorio");
       formDate(["events", index, "startDate"], event.startDate);
       formDate(["events", index, "endDate"], event.endDate);
+      atMost(["events", index, "durationDays"], event.durationDays, MAX_DB_INTEGER);
     });
     report.medicines.forEach((medicine, index) => {
       const path = (field: string) => ["medicines", index, field];
@@ -414,7 +432,12 @@ export const editImportedReportInputSchema = z.object({
       formDate(path("administrationStartDate"), medicine.administrationStartDate);
       formDate(path("administrationEndDate"), medicine.administrationEndDate);
       maxLength(path("recentProductChangeDetail"), medicine.recentProductChangeDetail, 100);
-      below(path("amountPerDose"), medicine.amountPerDose, 1e8);
+      atMost(path("dosesPerDay"), medicine.dosesPerDay, MAX_DOSES_PER_DAY);
+      atMost(path("amountPerDose"), medicine.amountPerDose, MAX_AMOUNT_PER_DOSE);
+      if (medicine.amountPerDose !== undefined && medicine.amountPerDose < MIN_AMOUNT_PER_DOSE) {
+        issue(path("amountPerDose"), `El valor no puede ser menor que ${MIN_AMOUNT_PER_DOSE}`);
+      }
+      atMost(path("administrationDurationDays"), medicine.administrationDurationDays, MAX_DB_INTEGER);
       const max = medicine.compositionUnit === "percent" ? 100 : MAX_COMPOSITION_ML;
       for (const field of ["thcPercent", "cbdPercent", "otherPercent"] as const) {
         const value = medicine[field];
@@ -430,6 +453,8 @@ export const editImportedReportInputSchema = z.object({
       formDate(["concomitantTreatments", index, "startDate"], treatment.startDate);
       formDate(["concomitantTreatments", index, "endDate"], treatment.endDate);
       below(["concomitantTreatments", index, "mgPerDose"], treatment.mgPerDose, 1e8);
+      atMost(["concomitantTreatments", index, "dosesPerDay"], treatment.dosesPerDay, MAX_DOSES_PER_DAY);
+      atMost(["concomitantTreatments", index, "durationDays"], treatment.durationDays, MAX_DB_INTEGER);
     });
     const contact = report.contact;
     maxLength(["contact", "reportingArea"], contact.reportingArea, 500);

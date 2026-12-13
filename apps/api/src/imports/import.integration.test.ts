@@ -128,6 +128,13 @@ test('integración del importador con API y PostgreSQL', { skip: process.env.IMP
       assert.equal((await put(edited(report => { report.medicines[0].name = ' '; }))).statusCode, 400);
       assert.equal((await put(edited(report => { report.patient.initials = 'ABCDE'; }))).statusCode, 400);
       assert.equal((await put(edited(report => { report.patient.birthDate = '31/02/1990'; }))).statusCode, 400);
+      // Topes de las columnas: devuelven 400 en vez de fallar al escribir en la base.
+      assert.equal((await put(edited(report => { report.medicines[0].dosesPerDay = 3000000000; }))).statusCode, 400);
+      assert.equal((await put(edited(report => { report.medicines[0].dosesPerDay = 25; }))).statusCode, 400);
+      assert.equal((await put(edited(report => { report.medicines[0].amountPerDose = 0.001; }))).statusCode, 400);
+      assert.equal((await put(edited(report => { report.patient.ageAtEventStart = 3000000000; }))).statusCode, 400);
+      assert.equal((await put(edited(report => { report.events[0].durationDays = 3000000000; }))).statusCode, 400);
+      assert.equal((await put(edited(report => { report.patient.weightKg = 9999.996; }))).statusCode, 400);
 
       // Otro investigador ve el reporte pero no lo puede editar.
       const otherEmail = `import-test-otro-${suffix}@example.invalid`;

@@ -1,5 +1,9 @@
 import {
+  MAX_AMOUNT_PER_DOSE,
   MAX_COMPOSITION_ML,
+  MAX_DB_INTEGER,
+  MAX_DOSES_PER_DAY,
+  MIN_AMOUNT_PER_DOSE,
   UY_DEPARTMENTS,
   UY_DEPARTMENT_LABELS,
   type AdverseEventReportDraft,
@@ -50,8 +54,11 @@ export type FieldDef = {
   maxLength?: number;
   /** Para números: debe ser mayor que 0 (si no, alcanza con 0 o más). */
   positive?: boolean;
-  /** Para números: tope exclusivo, por la precisión de la columna. */
+  /** Para números: tope exclusivo de la columna, comparado con el valor redondeado a 2 decimales. */
   below?: number;
+  /** Para números: mínimo y máximo admitidos (inclusive). */
+  min?: number;
+  max?: number;
 };
 
 const DEPARTMENT_OPTIONS: readonly Option[] = UY_DEPARTMENTS.map((value) => ({
@@ -71,7 +78,7 @@ export const PATIENT_FIELDS: FieldDef[] = [
   { key: "weightKg", label: "Peso (kg)", kind: "number", positive: true, below: 10000 },
   { key: "heightM", label: "Talla (m)", kind: "number", positive: true, below: 100 },
   { key: "birthDate", label: "Fecha de nacimiento", kind: "date" },
-  { key: "ageAtEventStart", label: "Edad al comienzo del evento adverso", kind: "integer", suffix: "años" },
+  { key: "ageAtEventStart", label: "Edad al comienzo del evento adverso", kind: "integer", suffix: "años", max: MAX_DB_INTEGER },
   { key: "countryOfEventStart", label: "País donde comenzó el evento adverso", kind: "text" },
   { key: "department", label: "Departamento", kind: "select", options: DEPARTMENT_OPTIONS },
 ];
@@ -86,7 +93,7 @@ export const EVENT_FIELDS: FieldDef[] = [
   { key: "meddraTerm", label: "Reacción / síntoma", kind: "text", required: true },
   { key: "startDate", label: "Fecha de inicio", kind: "date" },
   { key: "endDate", label: "Fecha de finalización", kind: "date" },
-  { key: "durationDays", label: "Duración del evento adverso", kind: "integer", suffix: "días" },
+  { key: "durationDays", label: "Duración del evento adverso", kind: "integer", suffix: "días", max: MAX_DB_INTEGER },
   { key: "outcome", label: "Estado actual del evento adverso", kind: "select", options: EVENT_OUTCOME_OPTIONS },
   { key: "isSerious", label: "¿El evento adverso fue grave?", kind: "yesno" },
   {
@@ -115,12 +122,25 @@ export const MEDICINE_FIELDS: FieldDef[] = [
   { key: "thcPercent", label: "Dosis/presentación (THC)", kind: "number", compositionSuffix: true },
   { key: "cbdPercent", label: "Dosis/presentación (CBD)", kind: "number", compositionSuffix: true },
   { key: "otherPercent", label: "Dosis/presentación (Otro)", kind: "number", compositionSuffix: true },
-  { key: "dosesPerDay", label: "Posología (veces al día)", kind: "integer", positive: true },
-  { key: "amountPerDose", label: "Posología (cantidad por vez)", kind: "number", positive: true, below: 1e8 },
+  { key: "dosesPerDay", label: "Posología (veces al día)", kind: "integer", positive: true, max: MAX_DOSES_PER_DAY },
+  {
+    key: "amountPerDose",
+    label: "Posología (cantidad por vez)",
+    kind: "number",
+    positive: true,
+    min: MIN_AMOUNT_PER_DOSE,
+    max: MAX_AMOUNT_PER_DOSE,
+  },
   { key: "administrationRoute", label: "Vía de administración", kind: "select", options: ROUTE_OPTIONS },
   { key: "administrationStartDate", label: "Inicio de la administración", kind: "date" },
   { key: "administrationEndDate", label: "Fin de la administración", kind: "date" },
-  { key: "administrationDurationDays", label: "Duración de la administración", kind: "integer", suffix: "días" },
+  {
+    key: "administrationDurationDays",
+    label: "Duración de la administración",
+    kind: "integer",
+    suffix: "días",
+    max: MAX_DB_INTEGER,
+  },
   { key: "recentProductChange", label: "Cambio reciente de producto", kind: "yesno" },
   { key: "recentProductChangeDetail", label: "Detalle del cambio reciente", kind: "text", maxLength: 100 },
   { key: "indicationText", label: "Indicación", kind: "text" },
@@ -137,10 +157,10 @@ export const ADDITIONAL_FIELDS: FieldDef[] = [
 export const CONCOMITANT_FIELDS: FieldDef[] = [
   { key: "name", label: "Nombre del medicamento", kind: "text", required: true },
   { key: "mgPerDose", label: "Posología (mg por toma)", kind: "number", positive: true, below: 1e8 },
-  { key: "dosesPerDay", label: "Posología (tomas por día)", kind: "integer", positive: true },
+  { key: "dosesPerDay", label: "Posología (tomas por día)", kind: "integer", positive: true, max: MAX_DOSES_PER_DAY },
   { key: "startDate", label: "Fecha de inicio", kind: "date" },
   { key: "endDate", label: "Fecha de fin", kind: "date" },
-  { key: "durationDays", label: "Duración del uso", kind: "integer", positive: true, suffix: "días" },
+  { key: "durationDays", label: "Duración del uso", kind: "integer", positive: true, suffix: "días", max: MAX_DB_INTEGER },
 ];
 
 export const COMMENT_FIELDS: FieldDef[] = [
@@ -282,7 +302,11 @@ export function validateFormValues(base: AdverseEventReportDraft, values: FormVa
         errors[path] = values[unitPath] === "ml"
           ? `Ingrese un volumen entre 0 y ${MAX_COMPOSITION_ML} ml.`
           : "Ingrese un porcentaje entre 0 y 100.";
-      } else if (def.below !== undefined && value >= def.below) {
+      } else if (def.min !== undefined && value < def.min) {
+        errors[path] = `El valor no puede ser menor que ${String(def.min).replace(".", ",")}.`;
+      } else if (def.max !== undefined && value > def.max) {
+        errors[path] = `El valor no puede superar ${def.max}.`;
+      } else if (def.below !== undefined && Math.round(value * 100) / 100 >= def.below) {
         errors[path] = "Valor fuera del rango admitido.";
       }
     }
