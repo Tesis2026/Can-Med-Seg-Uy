@@ -104,10 +104,11 @@ test('integración del importador con API y PostgreSQL', { skip: process.env.IMP
       const put = (body: unknown, headers: Record<string, string> = { cookie }) =>
         app.inject({ method: 'PUT', url: `/api/reports/${id}/imported-copy`, headers, payload: body as Record<string, unknown> });
       const original = detail.json().report;
+      let version = 0;
       const edited = (change: (report: typeof original) => void) => {
         const report = structuredClone(original);
         change(report);
-        return { report };
+        return { version, report };
       };
       const valid = edited(report => {
         report.patient.department = 'salto';
@@ -149,6 +150,7 @@ test('integración del importador con API y PostgreSQL', { skip: process.env.IMP
       assert.equal(otherDetail.json().editable, false);
       assert.equal((await put(valid, { cookie: otherCookie })).statusCode, 404);
 
+      assert.equal((await put({ report: valid.report })).statusCode, 400);
       const saved = await put(valid);
       assert.equal(saved.statusCode, 200, saved.body);
       const body = saved.json();
@@ -180,7 +182,15 @@ test('integración del importador con API y PostgreSQL', { skip: process.env.IMP
       assert.ok(!(await getReportTable(pool, { ...query, cbd: '5_10' })).rows.some(row => row.id === id));
       assert.ok((await getReportTable(pool, { ...query, region: 'norte' })).rows.some(row => row.id === id));
 
+      // Guardar desde una copia vieja no pisa el cambio nuevo.
+      const stale = await put(edited(report => { report.patient.department = 'rivera'; }));
+      assert.equal(stale.statusCode, 409);
+      const afterStale = await pool.query('SELECT patient_department, (SELECT count(*)::int FROM report_field_changes WHERE report_id = $1) AS changes FROM reports WHERE id = $1', [id]);
+      assert.deepEqual(afterStale.rows[0], { patient_department: 'salto', changes: 1 });
+
       // Guardar sin cambios no agrega registros; vaciar un dato sí.
+      version = 1;
+      valid.version = 1;
       assert.equal((await put(valid)).json().changes.length, 1);
       const withoutCbd = structuredClone(valid);
       delete withoutCbd.report.medicines[0].cbdPercent;

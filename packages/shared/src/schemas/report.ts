@@ -397,6 +397,12 @@ function isFormDate(value: string): boolean {
  * las columnas de la base.
  */
 export const editImportedReportInputSchema = z.object({
+  /**
+   * Versión de la copia que se editó: la cantidad de cambios registrados al
+   * abrirla. Si alguien guardó después, el servidor rechaza el guardado (409)
+   * para no pisar ese cambio con datos viejos.
+   */
+  version: z.number().int().nonnegative(),
   report: adverseEventReportDraftSchema.superRefine((report, context) => {
     const issue = (path: (string | number)[], message: string) =>
       context.addIssue({ code: z.ZodIssueCode.custom, path, message });

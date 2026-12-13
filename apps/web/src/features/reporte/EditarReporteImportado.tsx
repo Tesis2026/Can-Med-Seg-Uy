@@ -49,7 +49,7 @@ export function EditarReporteImportado({ detail, onSaved, onCancel }: Props) {
     setSaving(true);
     setError("");
     try {
-      onSaved(await updateImportedReport(detail.id, fromFormValues(detail.report, values)));
+      onSaved(await updateImportedReport(detail.id, fromFormValues(detail.report, values), detail.changes?.length ?? 0));
     } catch (cause) {
       setError(cause instanceof Error ? cause.message : "No se pudieron guardar los cambios.");
     } finally {

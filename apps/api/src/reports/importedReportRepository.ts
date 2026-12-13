@@ -21,6 +21,13 @@ export class ImportedReportNotFoundError extends Error {
 
 export class ImportedReportInputError extends Error {}
 
+/** La copia cambió desde que el usuario la abrió. */
+export class ImportedReportConflictError extends Error {
+  constructor() {
+    super("Este reporte se modificó después de que lo abrió. Recargue la página para ver la versión actual y vuelva a editarlo.");
+  }
+}
+
 type ChangeValue = string | number | boolean | null;
 type FieldChange = { field: string; before: ChangeValue; after: ChangeValue };
 
@@ -86,6 +93,8 @@ export async function updateImportedReport(
   id: string,
   userId: string,
   input: AdverseEventReportDraft,
+  /** Cantidad de cambios registrados cuando el usuario abrió la copia. */
+  version: number,
 ): Promise<FieldChange[]> {
   const client = await pool.connect();
   try {
@@ -96,6 +105,13 @@ export async function updateImportedReport(
     );
     const row = current.rows[0];
     if (!row) throw new ImportedReportNotFoundError();
+
+    // La fila está bloqueada: ningún otro guardado puede registrar cambios entre medio.
+    const saved = await client.query<{ total: number }>(
+      "SELECT count(*)::int AS total FROM report_field_changes WHERE report_id = $1",
+      [id],
+    );
+    if (saved.rows[0]!.total !== version) throw new ImportedReportConflictError();
 
     const report = adverseEventReportDraftSchema.parse(row.form_data);
     for (const [list, label] of [

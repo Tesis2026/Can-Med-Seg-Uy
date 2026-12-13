@@ -351,6 +351,9 @@ for (const [header, value] of [
   // Solo la unidad, sin número.
   ['Dosis/presentación (THC)', '%'],
   ['Dosis/presentación (THC)', 'ml'],
+  // Formatos que Number() aceptaría pero no son números escritos a mano.
+  ['Posología (veces al día)', '0x10'],
+  ['Dosis/presentación (CBD)', '1e2'],
 ] as const) {
   test(`valor inválido en «${header}» (${value}) queda sin dato con una observación`, async () => {
     const book = fixture();
@@ -430,4 +433,28 @@ test('sin columna de unidad y con unidades mezcladas se descarta lo que no es %'
   assert.equal(medicine.thcPercent, undefined);
   assert.equal(medicine.cbdPercent, 7);
   assert.ok(row!.warnings.some(warning => warning.includes('no coincide con la unidad')));
+});
+
+test('punto de miles: se lee si no hay duda y se rechaza si es ambiguo', async () => {
+  const book = fixture();
+  addColumns(book, 'Medicamentos', {
+    'Unidad de dosis/presentación': 'ml',
+    'Dosis/presentación (THC)': '1.000 ml',
+    'Dosis/presentación (CBD)': '1.000,5',
+    'Dosis/presentación (Otro)': '2,5',
+  });
+  const [row] = await parse(book);
+  const medicine = row!.report.medicines[0]!;
+  assert.equal(medicine.thcPercent, undefined);
+  assert.equal(medicine.cbdPercent, 1000.5);
+  assert.equal(medicine.otherPercent, 2.5);
+  assert.ok(row!.warnings.some(warning => warning.startsWith('Dosis/presentación (THC): valor ambiguo «1.000 ml»')));
+});
+
+test('celdas numéricas de Excel con decimales se leen con punto decimal', async () => {
+  const book = fixture();
+  addColumns(book, 'Medicamentos', { 'Dosis/presentación (CBD)': 7.5, 'Posología (cantidad por cada vez)': 0.5 });
+  const [row] = await parse(book);
+  assert.equal(row!.report.medicines[0]!.cbdPercent, 7.5);
+  assert.equal(row!.report.medicines[0]!.amountPerDose, 0.5);
 });

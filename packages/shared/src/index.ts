@@ -258,3 +258,5 @@ export {
 } from "./schemas/adminUsers";
 export type { ReportImportRow, ReportImportPreview, ReportImportResult } from './schemas/reportImport';
 export { VIGIFLOW_OPTIONAL_COLUMNS } from './schemas/reportImport';
+
+export { formatDecimalText, parseDecimalText, type ParsedDecimal } from "./numbers";

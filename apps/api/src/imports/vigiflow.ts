@@ -1,5 +1,5 @@
 import ExcelJS from 'exceljs';
-import { adverseEventReportDraftSchema, MAX_AMOUNT_PER_DOSE, MAX_COMPOSITION_ML, MAX_DOSES_PER_DAY, MIN_AMOUNT_PER_DOSE, UY_DEPARTMENT_LABELS, VIGIFLOW_OPTIONAL_COLUMNS, type ReportImportRow } from '@canmedseg/shared';
+import { adverseEventReportDraftSchema, parseDecimalText, MAX_AMOUNT_PER_DOSE, MAX_COMPOSITION_ML, MAX_DOSES_PER_DAY, MIN_AMOUNT_PER_DOSE, UY_DEPARTMENT_LABELS, VIGIFLOW_OPTIONAL_COLUMNS, type ReportImportRow } from '@canmedseg/shared';
 
 type SourceRow = Record<string, string>;
 export type ParsedImportRow = ReportImportRow & { sourceData: { report: SourceRow; medicines: SourceRow[]; reactions: SourceRow[] } };
@@ -196,8 +196,12 @@ export async function parseVigiFlow(buffer: Buffer): Promise<ParsedImportRow[]> 
         warnings.push(`${key}: «${raw}» no coincide con la unidad del medicamento (${unit === 'ml' ? 'ml' : '%'}); queda sin dato.`);
         return undefined;
       }
-      const digits = raw.replace(/\s*(%|ml)$/i, '').replace(',', '.');
-      const value = digits ? Number(digits) : Number.NaN;
+      const parsed = parseDecimalText(raw.replace(/\s*(%|ml)$/i, ''));
+      if ('error' in parsed && parsed.error === 'ambiguous') {
+        warnings.push(`${key}: valor ambiguo «${raw}»: use coma para los decimales y no use punto de miles; queda sin dato.`);
+        return undefined;
+      }
+      const value = 'value' in parsed ? parsed.value : Number.NaN;
       if (!Number.isFinite(value) || value < min || value > max || (whole && !Number.isInteger(value))) {
         warnings.push(`${key}: valor no reconocido «${raw}»; queda sin dato.`);
         return undefined;
@@ -207,7 +211,8 @@ export async function parseVigiFlow(buffer: Buffer): Promise<ParsedImportRow[]> 
     const number = (row: SourceRow, key: string) => {
       const raw = get(row, key);
       if (!raw) return undefined;
-      const value = Number(raw.replace(',', '.'));
+      const parsed = parseDecimalText(raw);
+      const value = 'value' in parsed ? parsed.value : Number.NaN;
       if (!Number.isFinite(value) || value <= 0) { warnings.push(`${key}: valor no reconocido «${raw}».`); return undefined; }
       return value;
     };

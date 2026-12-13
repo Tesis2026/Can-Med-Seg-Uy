@@ -7,6 +7,8 @@ import {
   UY_DEPARTMENTS,
   UY_DEPARTMENT_LABELS,
   contactSchema,
+  formatDecimalText,
+  parseDecimalText,
   type AdverseEventReportDraft,
 } from "@canmedseg/shared";
 
@@ -239,6 +241,7 @@ export type FormValues = Record<string, string>;
 function toText(def: FieldDef, value: unknown): string {
   if (value === undefined || value === null) return "";
   if (def.kind === "yesno") return value ? "si" : "no";
+  if (typeof value === "number") return formatDecimalText(value);
   return String(value);
 }
 
@@ -250,7 +253,10 @@ export function toFormValues(report: AdverseEventReportDraft): FormValues {
   );
 }
 
-const parseNumber = (raw: string) => Number(raw.trim().replace(",", "."));
+const parseNumber = (raw: string) => {
+  const parsed = parseDecimalText(raw);
+  return "value" in parsed ? parsed.value : Number.NaN;
+};
 
 function fromText(def: FieldDef, raw: string): unknown {
   const value = raw.trim();
@@ -297,6 +303,11 @@ export function validateFormValues(base: AdverseEventReportDraft, values: FormVa
       errors[path] = "Ingrese un correo electrónico válido.";
     }
     if (def.kind === "number" || def.kind === "integer") {
+      const parsedRaw = parseDecimalText(raw);
+      if ("error" in parsedRaw && parsedRaw.error === "ambiguous") {
+        errors[path] = "Valor ambiguo: use coma para los decimales y no use punto de miles.";
+        continue;
+      }
       const value = parseNumber(raw);
       const unitPath = path.replace(/[^.]+$/, "compositionUnit");
       const max = def.compositionSuffix

@@ -31,6 +31,7 @@ import {
   updateDraft,
 } from "./reportRepository";
 import {
+  ImportedReportConflictError,
   ImportedReportInputError,
   ImportedReportNotFoundError,
   updateImportedReport,
@@ -308,10 +309,11 @@ export const reportRoutes: FastifyPluginAsync = async (app) => {
       }
       const userId = sessionUserId(request);
       try {
-        await updateImportedReport(pool, id, userId, parsed.data.report);
+        await updateImportedReport(pool, id, userId, parsed.data.report, parsed.data.version);
       } catch (error) {
         if (error instanceof ImportedReportNotFoundError) return reply.code(404).send({ message: error.message });
         if (error instanceof ImportedReportInputError) return reply.code(400).send({ message: error.message });
+        if (error instanceof ImportedReportConflictError) return reply.code(409).send({ message: error.message });
         throw error;
       }
       const report = await getReport(pool, id, { userId, canReview: true });
