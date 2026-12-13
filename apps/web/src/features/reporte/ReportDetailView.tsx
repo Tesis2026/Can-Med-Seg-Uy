@@ -1,4 +1,4 @@
-import type { AdverseEventReportDraft, ReportDetail } from "@canmedseg/shared";
+import { UY_DEPARTMENT_LABELS, type AdverseEventReportDraft, type ReportDetail } from "@canmedseg/shared";
 import type { ReactNode } from "react";
 
 import {
@@ -62,7 +62,9 @@ export function ReportDetailView({ detail, readonlyNote = true }: ReportDetailVi
     <>
       {readonlyNote ? (
         <p className={styles.readonlyNote}>
-          Vista de solo lectura. Los datos notificados no pueden modificarse desde acá.
+          {detail.editable
+            ? "Los datos que vienen de VigiFlow no se modifican. Solo se pueden completar los datos de cannabis."
+            : "Vista de solo lectura. Los datos notificados no pueden modificarse desde acá."}
         </p>
       ) : null}
 
@@ -96,6 +98,10 @@ export function ReportDetailView({ detail, readonlyNote = true }: ReportDetailVi
           <ReadOnlyField
             label="País donde comenzó el evento adverso"
             value={patient.countryOfEventStart}
+          />
+          <ReadOnlyField
+            label="Departamento"
+            value={patient.department ? UY_DEPARTMENT_LABELS[patient.department] : ""}
           />
         </div>
 

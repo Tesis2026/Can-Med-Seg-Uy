@@ -14,6 +14,7 @@ test('integración del importador con API y PostgreSQL', { skip: process.env.IMP
   const email = `import-test-${suffix}@example.invalid`;
   const password = randomUUID();
   let userId: string | undefined;
+  let otherUserId: string | undefined;
   try {
     const created = await auth.api.createUser({ body: { email, password, name: 'Prueba importador', role: 'user' } });
     userId = created.user.id;
@@ -99,6 +100,60 @@ test('integración del importador con API y PostgreSQL', { skip: process.env.IMP
       const byRegion = await getReportTable(pool, { ...query, region: 'montevideo' });
       assert.ok(byRegion.rows.some(row => row.id === id));
     });
+    await t.test('completar datos de cannabis de un reporte importado', async () => {
+      const patch = (body: unknown, headers: Record<string, string> = { cookie }) =>
+        app.inject({ method: 'PATCH', url: `/api/reports/${id}/cannabis-data`, headers, payload: body as Record<string, unknown> });
+      const medicine = { accessForm: 'uso_compasivo', compositionUnit: 'percent', thcPercent: 3, cbdPercent: 12, otherPercent: null, dosesPerDay: 3, amountPerDose: 5 };
+      const valid = { department: 'salto', medicines: [medicine] };
+
+      assert.equal(detail.json().editable, true);
+      assert.deepEqual(detail.json().changes, []);
+      assert.equal((await patch(valid, {})).statusCode, 401);
+      assert.equal((await patch({ ...valid, medicines: [] })).statusCode, 400);
+      assert.equal((await patch({ ...valid, medicines: [{ ...medicine, cbdPercent: 150 }] })).statusCode, 400);
+      assert.equal((await patch({ ...valid, medicines: [{ ...medicine, dosesPerDay: 1.5 }] })).statusCode, 400);
+
+      // Otro investigador ve el reporte pero no lo puede completar.
+      const otherEmail = `import-test-otro-${suffix}@example.invalid`;
+      otherUserId = (await auth.api.createUser({ body: { email: otherEmail, password, name: 'Otro investigador', role: 'user' } })).user.id;
+      await assignInitialRoles(pool, otherUserId, [{ role: 'investigador', healthProfessionSubtype: null }], null);
+      const otherSignIn = await app.inject({ method: 'POST', url: '/api/auth/sign-in/email', headers: { origin: 'http://localhost:5173' }, payload: { email: otherEmail, password } });
+      const otherCookie = otherSignIn.cookies.map(entry => `${entry.name}=${entry.value}`).join('; ');
+      const otherDetail = await app.inject({ method: 'GET', url: `/api/reports/${id}`, headers: { cookie: otherCookie } });
+      assert.equal(otherDetail.json().editable, false);
+      assert.equal((await patch(valid, { cookie: otherCookie })).statusCode, 404);
+
+      const saved = await patch(valid);
+      assert.equal(saved.statusCode, 200, saved.body);
+      const body = saved.json();
+      assert.equal(body.report.medicines[0].cbdPercent, 12);
+      assert.equal(body.report.medicines[0].accessForm, 'uso_compasivo');
+      assert.equal(body.report.patient.department, 'salto');
+      assert.equal(body.changes.length, 1);
+      assert.deepEqual(
+        body.changes[0].fields.map((change: { field: string }) => change.field).sort(),
+        ['medicines.0.accessForm', 'medicines.0.cbdPercent', 'medicines.0.dosesPerDay', 'patient.department'],
+      );
+      assert.deepEqual(body.changes[0].fields.find((change: { field: string }) => change.field === 'medicines.0.cbdPercent'), { field: 'medicines.0.cbdPercent', before: 7, after: 12 });
+      assert.equal(body.changes[0].changedBy, 'Prueba importador');
+
+      // Las tablas que usa el dashboard quedan al día y el archivo original no cambia.
+      const stored = await pool.query('SELECT cbd_percent::float AS cbd, access_form, doses_per_day FROM report_medicines WHERE report_id = $1', [id]);
+      assert.deepEqual(stored.rows[0], { cbd: 12, access_form: 'uso_compasivo', doses_per_day: 3 });
+      assert.equal(body.importDetails.sourceData.medicines[0]['dosis/presentacion (cbd)'], '7');
+      const { getReportTable } = await import('../analytics/reportTableRepository');
+      const query = { dateField: 'notificacion', page: 1, pageSize: 20, sort: 'submittedAt', direction: 'desc', search: 'Prueba sintética del importador' } as const;
+      assert.ok((await getReportTable(pool, { ...query, cbd: '10_20' })).rows.some(row => row.id === id));
+      assert.ok(!(await getReportTable(pool, { ...query, cbd: '5_10' })).rows.some(row => row.id === id));
+      assert.ok((await getReportTable(pool, { ...query, region: 'norte' })).rows.some(row => row.id === id));
+
+      // Guardar sin cambios no agrega registros; vaciar un dato sí.
+      assert.equal((await patch(valid)).json().changes.length, 1);
+      const cleared = await patch({ ...valid, medicines: [{ ...medicine, cbdPercent: null }] });
+      assert.equal(cleared.json().changes.length, 2);
+      assert.equal(cleared.json().report.medicines[0].cbdPercent, undefined);
+      assert.deepEqual(cleared.json().changes[0].fields, [{ field: 'medicines.0.cbdPercent', before: 12, after: null }]);
+    });
     const stored = await pool.query('SELECT is_serious FROM report_adverse_events WHERE report_id = $1 ORDER BY position', [id]);
     assert.equal(stored.rows[0].is_serious, null);
     const { getReportTable } = await import('../analytics/reportTableRepository');
@@ -151,6 +206,7 @@ test('integración del importador con API y PostgreSQL', { skip: process.env.IMP
       await pool.query('DELETE FROM reports WHERE notifier_user_id = $1', [userId]);
       await pool.query('DELETE FROM users WHERE id = $1', [userId]);
     }
+    if (otherUserId) await pool.query('DELETE FROM users WHERE id = $1', [otherUserId]);
     await app.close();
   }
 });

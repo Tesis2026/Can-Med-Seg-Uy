@@ -3,6 +3,8 @@ import { useEffect, useState } from "react";
 import { Link, Navigate, useLocation, useParams } from "react-router-dom";
 
 import { useSession } from "../features/auth/SessionContext";
+import { CompletarDatosCannabis } from "../features/reporte/CompletarDatosCannabis";
+import { HistorialCambios } from "../features/reporte/HistorialCambios";
 import {
   ReportDetailView,
   formatReportDateTime,
@@ -27,6 +29,8 @@ export function DetalleReportePage() {
   const { session, loading: sessionLoading } = useSession();
   const [detail, setDetail] = useState<ReportDetail | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const [editing, setEditing] = useState(false);
+  const [saved, setSaved] = useState(false);
 
   useEffect(() => {
     if (!session.authenticated || !id) return;
@@ -78,7 +82,36 @@ export function DetalleReportePage() {
                 Enviado el {formatReportDateTime(detail.submittedAt)}
               </p>
             </div>
+            {detail.editable && !editing ? (
+              <button
+                type="button"
+                className={styles.primary}
+                onClick={() => {
+                  setEditing(true);
+                  setSaved(false);
+                }}
+              >
+                Completar datos de cannabis
+              </button>
+            ) : null}
           </div>
+          {saved ? (
+            <p className={styles.state} role="status">
+              Datos guardados.
+            </p>
+          ) : null}
+          {editing ? (
+            <CompletarDatosCannabis
+              detail={detail}
+              onCancel={() => setEditing(false)}
+              onSaved={(updated) => {
+                setDetail(updated);
+                setEditing(false);
+                setSaved(true);
+              }}
+            />
+          ) : null}
+          <HistorialCambios changes={detail.changes ?? []} medicines={detail.report.medicines} />
           <ReportDetailView detail={detail} />
         </>
       ) : null}

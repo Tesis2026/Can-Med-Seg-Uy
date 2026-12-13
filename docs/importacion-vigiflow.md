@@ -64,6 +64,22 @@ genera una observación; no impide importar el reporte. Los valores originales
 se conservan igual en los datos de procedencia. Si se informa la composición,
 deja de generarse la observación sobre la concentración no interpretada.
 
+## Completar datos después de importar
+
+Desde el detalle de un reporte importado, quien lo importó puede usar
+**Completar datos de cannabis** para cargar la forma de acceso, la composición
+(THC, CBD, otro y su unidad), la posología y el departamento del paciente. El
+formulario muestra el relato del caso y la dosis informada como referencia.
+
+- Solo se editan esos campos; el resto viene de VigiFlow y no se modifica.
+- Lo puede hacer el investigador que importó el reporte (`PATCH
+  /api/reports/:id/cannabis-data`). Otro investigador lo ve, pero no lo edita.
+- Cada guardado queda en `report_field_changes`: quién, cuándo y cada campo con
+  su valor anterior y el nuevo. El detalle muestra ese historial.
+- Se actualizan `form_data` y las tablas que usa el dashboard, así que los
+  filtros y las exportaciones reflejan los datos completados.
+- Los datos originales del archivo siguen intactos en `source_data`.
+
 ## Validación y duplicados
 
 - Máximo 5 MB y 10.000 filas por hoja. Se limita también el tamaño

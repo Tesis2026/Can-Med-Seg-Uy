@@ -367,6 +367,75 @@ export const createdReportSchema = z.object({
 
 export type CreatedReport = z.infer<typeof createdReportSchema>;
 
+/**
+ * Datos propios del cannabis que se pueden completar en un reporte importado de
+ * VigiFlow (la exportación no los trae). Los demás campos del reporte vienen de
+ * la fuente oficial y no se editan. `null` deja el dato sin informar.
+ */
+export const COMPLETABLE_MEDICINE_FIELDS = [
+  "accessForm",
+  "compositionUnit",
+  "thcPercent",
+  "cbdPercent",
+  "otherPercent",
+  "dosesPerDay",
+  "amountPerDose",
+] as const;
+
+export const completeImportedMedicineSchema = z
+  .object({
+    accessForm: medicineSchema.shape.accessForm.unwrap().nullable(),
+    compositionUnit: z.enum(["percent", "ml"]),
+    thcPercent: z.number().min(0).nullable(),
+    cbdPercent: z.number().min(0).nullable(),
+    otherPercent: z.number().min(0).nullable(),
+    dosesPerDay: z.number().int().positive().nullable(),
+    amountPerDose: z.number().positive().nullable(),
+  })
+  .superRefine((medicine, context) => {
+    const max = medicine.compositionUnit === "percent" ? 100 : MAX_COMPOSITION_ML;
+    for (const field of ["thcPercent", "cbdPercent", "otherPercent"] as const) {
+      const value = medicine[field];
+      if (value !== null && value > max) {
+        context.addIssue({
+          code: z.ZodIssueCode.custom,
+          path: [field],
+          message: medicine.compositionUnit === "percent"
+            ? "Porcentaje inválido"
+            : `El volumen no puede superar ${MAX_COMPOSITION_ML} ml`,
+        });
+      }
+    }
+  });
+
+export const completeImportedReportInputSchema = z.object({
+  department: z
+    .enum(UY_DEPARTMENTS as unknown as [UyDepartmentType, ...UyDepartmentType[]])
+    .nullable(),
+  /** Uno por medicamento implicado, en el mismo orden del reporte. */
+  medicines: z.array(completeImportedMedicineSchema).max(100),
+});
+
+export type CompleteImportedReportInput = z.infer<typeof completeImportedReportInputSchema>;
+
+const changeValueSchema = z.union([z.string(), z.number(), z.null()]);
+
+/** Un cambio registrado sobre un reporte importado: quién, cuándo y qué campos. */
+export const reportChangeSchema = z.object({
+  changedAt: z.string().datetime(),
+  changedBy: z.string().nullable(),
+  fields: z.array(
+    z.object({
+      /** `patient.department` o `medicines.<posición>.<campo>`. */
+      field: z.string(),
+      before: changeValueSchema,
+      after: changeValueSchema,
+    }),
+  ),
+});
+
+export type ReportChange = z.infer<typeof reportChangeSchema>;
+
 export const reportDetailSchema = z.object({
   importDetails: z.object({
     externalId: z.string(),
@@ -379,6 +448,10 @@ export const reportDetailSchema = z.object({
   createdAt: z.string().datetime(),
   submittedAt: z.string().datetime(),
   report: adverseEventReportDraftSchema,
+  /** Quien consulta puede completar los datos de cannabis (reporte importado propio). */
+  editable: z.boolean().optional(),
+  /** Cambios registrados sobre los datos completados, del más reciente al más antiguo. */
+  changes: z.array(reportChangeSchema).optional(),
 });
 
 export type ReportDetail = z.infer<typeof reportDetailSchema>;
