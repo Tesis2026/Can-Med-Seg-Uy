@@ -13,10 +13,11 @@ export function parseDecimalText(raw: string): ParsedDecimal {
   const text = raw.trim();
   // 7 · 7,5
   if (/^\d+(,\d+)?$/.test(text)) return { value: Number(text.replace(",", ".")) };
-  // 1.000 · 12.345: un solo grupo de tres después del punto.
-  if (/^\d{1,3}\.\d{3}$/.test(text)) return { error: "ambiguous" };
+  // 1.000 · 12.345: un solo grupo de tres después del punto. Con un 0 inicial
+  // («0.125») no puede ser punto de miles y se lee como decimal más abajo.
+  if (/^[1-9]\d{0,2}\.\d{3}$/.test(text)) return { error: "ambiguous" };
   // 1.000,5 · 1.000.000: punto de miles.
-  if (/^\d{1,3}(\.\d{3})+(,\d+)?$/.test(text)) {
+  if (/^[1-9]\d{0,2}(\.\d{3})+(,\d+)?$/.test(text)) {
     return { value: Number(text.replaceAll(".", "").replace(",", ".")) };
   }
   // 7.5 · 0.07 · 1234.567: punto decimal (celdas numéricas de Excel).

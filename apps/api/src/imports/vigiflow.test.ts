@@ -472,5 +472,16 @@ test('celdas numéricas con tres decimales no se toman como punto de miles', asy
   assert.equal(medicine.cbdPercent, 7.125);
   assert.equal(row!.report.patient.weightKg, 3.255);
   assert.ok(!row!.warnings.some(warning => warning.includes('ambiguo')));
-  assert.equal(row!.sourceData.medicines[0]!['posologia (cantidad por cada vez)'], '0,125');
+  // El original guarda el valor del archivo; el porcentaje no se multiplica.
+  assert.equal(row!.sourceData.medicines[0]!['posologia (cantidad por cada vez)'], '0.125');
+  assert.equal(row!.sourceData.medicines[0]!['dosis/presentacion (cbd)'], '0.07125');
+  assert.equal(row!.sourceData.report['peso (kg)'], '3.255');
+});
+
+test('texto «0.250» se lee como decimal y no como ambiguo', async () => {
+  const book = fixture();
+  addColumns(book, 'Medicamentos', { 'Posología (cantidad por cada vez)': '0.250' });
+  const [row] = await parse(book);
+  assert.equal(row!.report.medicines[0]!.amountPerDose, 0.25);
+  assert.ok(!row!.warnings.some(warning => warning.includes('ambiguo')));
 });

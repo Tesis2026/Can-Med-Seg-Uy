@@ -7,7 +7,16 @@ export class ImportFileError extends Error {}
 const normalize = (value: string) => value.normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase().trim().replace(/\s+/g, ' ');
 const ID = 'Número de identificación único mundial';
 const LOCAL_ID = 'Id del reporte de seguridad';
-const get = (row: SourceRow, key: string) => row[normalize(key)]?.trim() ?? '';
+/**
+ * Valores normalizados para interpretar las celdas numéricas (coma decimal y
+ * porcentajes de Excel ×100). Van aparte para que la fila, que se guarda como
+ * `sourceData`, conserve el valor tal como está en el archivo.
+ */
+const normalizedCells = new WeakMap<SourceRow, SourceRow>();
+const get = (row: SourceRow, key: string) => {
+  const column = normalize(key);
+  return (normalizedCells.get(row)?.[column] ?? row[column])?.trim() ?? '';
+};
 const idOf = (row: SourceRow) => get(row, ID) || get(row, LOCAL_ID);
 
 function text(value: ExcelJS.CellValue): string {
@@ -45,17 +54,22 @@ function readRows(book: ExcelJS.Workbook, name: string, required: string[]): Sou
   sheet.eachRow((row, number) => {
     if (number === 1) return;
     const entry: SourceRow = { __row: String(number) };
+    const normalized: SourceRow = {};
     row.eachCell((cell, col) => {
       if (!headers[col]) return;
-      // Los números se pasan a texto con coma decimal («0,125»): con punto,
-      // «0.125» se confundiría con un punto de miles. Excel guarda «7 %» como
-      // 0,07 cuando la celda tiene formato de porcentaje.
       const value = cell.value;
-      entry[headers[col]!] = typeof value === 'number'
-        ? formatDecimalText(isPercentFormat(cell.numFmt) ? Number((value * 100).toFixed(10)) : value)
-        : text(value);
+      entry[headers[col]!] = text(value);
+      // Para interpretar, los números pasan a texto con coma decimal («0,125»),
+      // que no se confunde con un punto de miles. Excel guarda «7 %» como 0,07
+      // cuando la celda tiene formato de porcentaje.
+      if (typeof value === 'number') {
+        normalized[headers[col]!] = formatDecimalText(isPercentFormat(cell.numFmt) ? Number((value * 100).toFixed(10)) : value);
+      }
     });
-    if (Object.entries(entry).some(([key, value]) => key !== '__row' && value.trim())) rows.push(entry);
+    if (Object.entries(entry).some(([key, value]) => key !== '__row' && value.trim())) {
+      normalizedCells.set(entry, normalized);
+      rows.push(entry);
+    }
   });
   return rows;
 }
