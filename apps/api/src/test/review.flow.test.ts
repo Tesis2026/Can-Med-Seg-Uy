@@ -25,7 +25,56 @@ async function submitReport(app: FastifyInstance, cookie: string): Promise<strin
   return submit.json().id as string;
 }
 
-describe("review flow", () => {
+describe("revisión desactivada", () => {
+  let app: FastifyInstance;
+
+  beforeAll(async () => {
+    await prepareTestDatabase();
+    app = await createTestApp();
+  });
+
+  afterAll(async () => {
+    await closeTestApp(app);
+  });
+
+  beforeEach(async () => {
+    await resetDatabase();
+  });
+
+  it("el investigador no accede a la bandeja de revisión ni al envío al MSP", async () => {
+    await seedUser({
+      email: "inv@test.local",
+      password: PASSWORD,
+      roles: [Role.Investigador],
+    });
+    const cookie = await loginAs(app, "inv@test.local", PASSWORD);
+    const reportId = await submitReport(app, cookie);
+
+    for (const [method, url] of [
+      ["GET", "/api/reports/review-queue"],
+      ["GET", "/api/reports/review-summary"],
+      ["GET", "/api/reports/msp-pending"],
+      ["GET", `/api/reports/review/${reportId}`],
+    ] as const) {
+      const response = await app.inject({ method, url, headers: { cookie } });
+      expect(response.statusCode, url).toBe(403);
+    }
+    const classify = await app.inject({
+      method: "POST",
+      url: `/api/reports/review/${reportId}/classify`,
+      headers: { cookie, "content-type": "application/json" },
+      payload: { decision: "aprobado_local", causality: "probable" },
+    });
+    expect(classify.statusCode).toBe(403);
+  });
+});
+
+/*
+ * Flujo de revisión y clasificación: funcionalidad desactivada con el cambio de
+ * alcance (ningún rol activo tiene `ReportReview`). El código se conserva para
+ * que la institución pueda retomarla; si se reactiva, quitar el `skip`.
+ */
+describe.skip("review flow (desactivado)", () => {
   let app: FastifyInstance;
 
   beforeAll(async () => {
