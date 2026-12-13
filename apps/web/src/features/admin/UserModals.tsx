@@ -9,7 +9,7 @@ import { useEffect, useId, useState, type FormEvent, type ReactNode } from "reac
 
 import modalStyles from "../../components/consent/ConsentModal.module.css";
 import styles from "../../pages/GestionUsuarios.module.css";
-import { Field, TextInput } from "../reporte/FormFields";
+import { Field, PasswordInput, TextInput } from "../reporte/FormFields";
 import { deleteUser, inviteResearcher, setUserPassword } from "./adminUsersApi";
 
 type ModalFrameProps = {
@@ -173,9 +173,8 @@ export function PasswordModal({
             hint={`Mínimo ${PASSWORD_MIN_LENGTH} caracteres.`}
             error={fieldError ?? undefined}
           >
-            <TextInput
+            <PasswordInput
               id="user-new-password"
-              type="password"
               value={password}
               autoComplete="new-password"
               hasError={Boolean(fieldError)}

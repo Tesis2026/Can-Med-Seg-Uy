@@ -56,6 +56,39 @@ export function TextInput({ hasError, className, ...props }: TextInputProps) {
   );
 }
 
+type PasswordInputProps = Omit<TextInputProps, "type">;
+
+/** Campo de contraseña con un botón (ojo) para mostrar u ocultar lo escrito. */
+export function PasswordInput({ id, className, ...props }: PasswordInputProps) {
+  const [visible, setVisible] = useState(false);
+  return (
+    <div className={styles.passwordRow}>
+      <TextInput
+        {...props}
+        id={id}
+        type={visible ? "text" : "password"}
+        className={[styles.passwordInput, className].filter(Boolean).join(" ")}
+      />
+      <button
+        type="button"
+        className={styles.passwordToggle}
+        aria-label={visible ? "Ocultar contraseña" : "Mostrar contraseña"}
+        aria-controls={id}
+        aria-pressed={visible}
+        title={visible ? "Ocultar contraseña" : "Mostrar contraseña"}
+        onClick={() => setVisible((current) => !current)}
+      >
+        <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor"
+          strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+          <path d="M2 12s3.5-7 10-7 10 7 10 7-3.5 7-10 7S2 12 2 12z" />
+          <circle cx="12" cy="12" r="3" />
+          {visible ? <line x1="3" y1="3" x2="21" y2="21" /> : null}
+        </svg>
+      </button>
+    </div>
+  );
+}
+
 type SelectInputProps = SelectHTMLAttributes<HTMLSelectElement> & {
   hasError?: boolean;
   placeholder?: string;
