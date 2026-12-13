@@ -59,7 +59,8 @@ function readRows(book: ExcelJS.Workbook, name: string, required: string[]): Sou
 
 /** Unidad escrita al final de un valor de composición («7 %», «5 ml»). */
 function unitSuffix(raw: string): 'percent' | 'ml' | undefined {
-  const match = /(%|ml)$/i.exec(raw.trim());
+  // Solo cuenta si hay un valor antes de la unidad: «%» solo no define nada.
+  const match = /\S\s*(%|ml)$/i.exec(raw.trim());
   if (!match) return undefined;
   return match[1] === '%' ? 'percent' : 'ml';
 }
@@ -195,7 +196,8 @@ export async function parseVigiFlow(buffer: Buffer): Promise<ParsedImportRow[]> 
         warnings.push(`${key}: «${raw}» no coincide con la unidad del medicamento (${unit === 'ml' ? 'ml' : '%'}); queda sin dato.`);
         return undefined;
       }
-      const value = Number(raw.replace(/\s*(%|ml)$/i, '').replace(',', '.'));
+      const digits = raw.replace(/\s*(%|ml)$/i, '').replace(',', '.');
+      const value = digits ? Number(digits) : Number.NaN;
       if (!Number.isFinite(value) || value < min || value > max || (whole && !Number.isInteger(value))) {
         warnings.push(`${key}: valor no reconocido «${raw}»; queda sin dato.`);
         return undefined;

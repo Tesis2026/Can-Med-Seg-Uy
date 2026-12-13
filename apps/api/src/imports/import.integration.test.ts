@@ -135,6 +135,9 @@ test('integración del importador con API y PostgreSQL', { skip: process.env.IMP
       assert.equal((await put(edited(report => { report.patient.ageAtEventStart = 3000000000; }))).statusCode, 400);
       assert.equal((await put(edited(report => { report.events[0].durationDays = 3000000000; }))).statusCode, 400);
       assert.equal((await put(edited(report => { report.patient.weightKg = 9999.996; }))).statusCode, 400);
+      const badEmail = await put(edited(report => { report.contact.email = 'ana@'; }));
+      assert.equal(badEmail.statusCode, 400);
+      assert.equal(badEmail.json().message, 'Ingrese un correo electrónico válido');
 
       // Otro investigador ve el reporte pero no lo puede editar.
       const otherEmail = `import-test-otro-${suffix}@example.invalid`;

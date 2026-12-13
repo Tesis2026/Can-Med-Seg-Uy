@@ -6,10 +6,11 @@ import {
   MIN_AMOUNT_PER_DOSE,
   UY_DEPARTMENTS,
   UY_DEPARTMENT_LABELS,
+  contactSchema,
   type AdverseEventReportDraft,
 } from "@canmedseg/shared";
 
-import { dateValidationError } from "./FormFields";
+import { dateValidationError, normalizeDateValue } from "./FormFields";
 import {
   ACCESS_FORM_OPTIONS,
   ACTION_TAKEN_OPTIONS,
@@ -52,6 +53,8 @@ export type FieldDef = {
   editOnly?: boolean;
   required?: boolean;
   maxLength?: number;
+  /** Se valida con la misma regla de correo que usa el servidor. */
+  email?: boolean;
   /** Para números: debe ser mayor que 0 (si no, alcanza con 0 o más). */
   positive?: boolean;
   /** Para números: tope exclusivo de la columna, comparado con el valor redondeado a 2 decimales. */
@@ -174,7 +177,7 @@ export const CONTACT_FIELDS: FieldDef[] = [
   { key: "firstName", label: "Nombre(s)", kind: "text", maxLength: 50 },
   { key: "lastName", label: "Apellido/s", kind: "text", maxLength: 50 },
   { key: "healthFacility", label: "Establecimiento de salud", kind: "text", maxLength: 100 },
-  { key: "email", label: "Correo electrónico", kind: "text" },
+  { key: "email", label: "Correo electrónico", kind: "text", email: true },
   { key: "phone", label: "Teléfono", kind: "text" },
 ];
 
@@ -254,6 +257,8 @@ function fromText(def: FieldDef, raw: string): unknown {
   if (def.kind === "yesno") return value === "" ? undefined : value === "si";
   if (def.kind === "number" || def.kind === "integer") return value === "" ? undefined : parseNumber(value);
   if (def.kind === "select") return value === "" ? undefined : value;
+  // «5/3/2020» (sin el blur que completa los ceros) se guarda como «05/03/2020».
+  if (def.kind === "date") return normalizeDateValue(value);
   return def.kind === "textarea" ? raw : value;
 }
 
@@ -287,6 +292,9 @@ export function validateFormValues(base: AdverseEventReportDraft, values: FormVa
     if (def.kind === "date") {
       const error = dateValidationError(raw, { required: false });
       if (error) errors[path] = error;
+    }
+    if (def.email && !contactSchema.shape.email.safeParse(raw).success) {
+      errors[path] = "Ingrese un correo electrónico válido.";
     }
     if (def.kind === "number" || def.kind === "integer") {
       const value = parseNumber(raw);

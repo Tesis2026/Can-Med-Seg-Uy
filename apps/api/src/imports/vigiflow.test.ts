@@ -348,6 +348,9 @@ for (const [header, value] of [
   ['Posología (veces al día)', '25'],
   ['Posología (cantidad por cada vez)', '100000000'],
   ['Posología (cantidad por cada vez)', '0,001'],
+  // Solo la unidad, sin número.
+  ['Dosis/presentación (THC)', '%'],
+  ['Dosis/presentación (THC)', 'ml'],
 ] as const) {
   test(`valor inválido en «${header}» (${value}) queda sin dato con una observación`, async () => {
     const book = fixture();

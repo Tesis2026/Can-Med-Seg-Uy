@@ -278,7 +278,7 @@ export const contactSchema = z.object({
   /** 5.0 Establecimiento de Salud — máx. 100. */
   healthFacility: z.string().optional().default(""),
   /** 6.0 Correo electrónico(*). */
-  email: z.string().email().or(z.literal("")).default(""),
+  email: z.string().email("Ingrese un correo electrónico válido").or(z.literal("")).default(""),
   /** 7.0 Teléfono(*). */
   phone: z.string().default(""),
   /** Preferencia UI de envío de acuse (no es variable del diccionario). */
