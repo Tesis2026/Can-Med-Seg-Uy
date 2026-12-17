@@ -28,6 +28,7 @@ import {
   SEVERITY_GRADE_OPTIONS,
   SEX_OPTIONS,
 } from "./options";
+import { uyCiError } from "./uyValidation";
 
 /**
  * Campos del detalle de un reporte, en el orden de la pantalla «Ver». La misma
@@ -57,6 +58,8 @@ export type FieldDef = {
   maxLength?: number;
   /** Se valida con la misma regla de correo que usa el servidor. */
   email?: boolean;
+  /** Se valida con la misma regla de cédula que usa el formulario de alta. */
+  cedula?: boolean;
   /** Para números: debe ser mayor que 0 (si no, alcanza con 0 o más). */
   positive?: boolean;
   /** Para números: tope exclusivo de la columna, comparado con el valor redondeado a 2 decimales. */
@@ -78,7 +81,7 @@ export const YES_NO: readonly Option[] = [
 
 export const PATIENT_FIELDS: FieldDef[] = [
   { key: "initials", label: "Iniciales", kind: "text", maxLength: 4 },
-  { key: "nationalId", label: "Número de cédula", kind: "text" },
+  { key: "nationalId", label: "Número de cédula", kind: "text", cedula: true },
   { key: "sex", label: "Sexo", kind: "select", options: SEX_OPTIONS },
   { key: "weightKg", label: "Peso (kg)", kind: "number", positive: true, below: 10000 },
   { key: "heightM", label: "Talla (m)", kind: "number", positive: true, below: 100 },
@@ -297,6 +300,10 @@ export function validateFormValues(base: AdverseEventReportDraft, values: FormVa
     if (def.maxLength && raw.length > def.maxLength) errors[path] = `Máximo ${def.maxLength} caracteres.`;
     if (def.kind === "date") {
       const error = dateValidationError(raw, { required: false });
+      if (error) errors[path] = error;
+    }
+    if (def.cedula) {
+      const error = uyCiError(raw, false);
       if (error) errors[path] = error;
     }
     if (def.email && !contactSchema.shape.email.safeParse(raw).success) {

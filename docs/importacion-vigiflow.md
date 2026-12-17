@@ -80,6 +80,8 @@ corregir otros datos.
 
 - Se editan los valores, no la cantidad de reacciones, medicamentos o
   concomitantes. La imagen del envase no se edita.
+- La cédula es opcional. Si se completa, se valida como en el formulario de
+  alta: 8 dígitos, sin puntos ni guion, y dígito verificador.
 - Lo puede hacer el investigador que importó el reporte (`PUT
   /api/reports/:id/imported-copy`). Otro investigador lo ve, pero no lo edita.
 - Cada guardado queda en `report_field_changes`: quién, cuándo y cada campo con
